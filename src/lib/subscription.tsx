@@ -1,23 +1,30 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { Alert, Platform } from 'react-native';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, AppState, Platform } from 'react-native';
 
 import { preloadInterstitialAd } from './ads';
+import {
+  getRevenueCatApiKey,
+  identifyRevenueCatUser,
+  isPurchasesConfigured,
+  isPurchasesTransitionInFlight,
+  logOutRevenueCat,
+} from './purchases-session';
 import { useSession } from './session';
 
 export const PRO_ENTITLEMENT_ID = 'pro';
+const EXPIRATION_CLOCK_SKEW_MS = 5 * 60 * 1000;
+const FOREGROUND_REFRESH_MIN_INTERVAL_MS = 60 * 1000;
 
 function checkHasPro(info: any): boolean {
-  if (!info) return false;
-  const activeEntitlements = info?.entitlements?.active;
-  if (activeEntitlements && typeof activeEntitlements === 'object') {
-    if (activeEntitlements[PRO_ENTITLEMENT_ID]) return true;
-    if (Object.keys(activeEntitlements).length > 0) return true;
+  const entitlement = info?.entitlements?.active?.[PRO_ENTITLEMENT_ID];
+  if (entitlement?.isActive !== true) return false;
+  if (typeof entitlement.expirationDateMillis === 'number') {
+    if (Date.now() > entitlement.expirationDateMillis + EXPIRATION_CLOCK_SKEW_MS) {
+      return false;
+    }
   }
-  if (Array.isArray(info?.activeSubscriptions) && info.activeSubscriptions.length > 0) {
-    return true;
-  }
-  return false;
+  return true;
 }
 
 type SubscriptionContextValue = {
@@ -30,139 +37,130 @@ type SubscriptionContextValue = {
 
 const SubscriptionContext = createContext<SubscriptionContextValue | null>(null);
 
-let purchasesConfigured = false;
-
-function getRevenueCatApiKey(): string | null {
-  if (Platform.OS === 'ios') {
-    return process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY?.trim() || null;
-  }
-  if (Platform.OS === 'android') {
-    return process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY?.trim() || null;
-  }
-  return null;
-}
-
 export function SubscriptionProvider({ children }: { children: React.ReactNode }) {
-  const { user } = useSession();
-  const [isPro, setIsPro] = useState(false);
-  const [loading, setLoading] = useState(() => Platform.OS !== 'web' && Boolean(getRevenueCatApiKey()));
-  const [sdkReady, setSdkReady] = useState(false);
+  const { user, loading: sessionLoading } = useSession();
+  const currentUserId = user?.id ? String(user.id) : null;
+  const hasApiKey = Platform.OS !== 'web' && Boolean(getRevenueCatApiKey());
 
-  // 1. RevenueCat SDK Ilklendirme
+  // Pro durumu hangi kullanici kimligine aitse onunla birlikte saklanir;
+  // hesap degistiginde veya cikis yapildiginda tek kare bile onceki kullanicinin Pro durumu gorunmez.
+  const [proState, setProState] = useState<{ userId: string | null; active: boolean }>({
+    userId: null,
+    active: false,
+  });
+  const [resolvedUserId, setResolvedUserId] = useState<string | null>(null);
+  const [sdkReady, setSdkReady] = useState(() => isPurchasesConfigured());
+  const activeUserIdRef = useRef<string | null>(null);
+  const lastForegroundRefreshRef = useRef<number>(0);
+
+  const isPro = Boolean(currentUserId && proState.userId === currentUserId && proState.active);
+  const loading = hasApiKey && (sessionLoading || (Boolean(currentUserId) && resolvedUserId !== currentUserId));
+
+  // 1. Oturum acildiginda RevenueCat'i dogrudan kullanici ID'si ile ilklendir / esle.
+  // Anonim oturum olusturulmaz ve otomatik syncPurchases() cagrilmaz (cihaz makbuzu sizintisini onler).
   useEffect(() => {
-    if (Platform.OS === 'web') {
+    if (Platform.OS === 'web' || sessionLoading) {
       return;
     }
 
-    const apiKey = getRevenueCatApiKey();
-    if (!apiKey) {
-      // API Key henuz tanimlanmamissa Free modda guvenle calis
+    if (!hasApiKey) {
+      activeUserIdRef.current = null;
       preloadInterstitialAd(false);
       return;
     }
 
-    try {
-      const Purchases = require('react-native-purchases').default;
-      if (!purchasesConfigured) {
-        // SDK loglarinin konsola yazilmasini ve Metro hata katmanini tetiklemesini engelle
-        Purchases.setLogHandler(() => {});
+    let cancelled = false;
+    activeUserIdRef.current = currentUserId;
 
-        Purchases.configure({ apiKey });
-        purchasesConfigured = true;
-      }
-      Promise.resolve().then(() => {
-        setSdkReady(true);
+    if (!currentUserId) {
+      void logOutRevenueCat();
+      return;
+    }
+
+    identifyRevenueCatUser(currentUserId)
+      .then(({ customerInfo }) => {
+        if (cancelled || activeUserIdRef.current !== currentUserId) return;
+        setSdkReady(isPurchasesConfigured());
+        const hasPro = checkHasPro(customerInfo);
+        setProState({ userId: currentUserId, active: hasPro });
+        if (!hasPro) {
+          preloadInterstitialAd(false);
+        }
+      })
+      .catch(() => {
+        if (cancelled || activeUserIdRef.current !== currentUserId) return;
+        setSdkReady(isPurchasesConfigured());
+        setProState({ userId: currentUserId, active: false });
+        preloadInterstitialAd(false);
+      })
+      .finally(() => {
+        if (!cancelled && activeUserIdRef.current === currentUserId) {
+          setResolvedUserId(currentUserId);
+        }
       });
 
-      // Ilk durumu al
-      Purchases.getCustomerInfo()
-        .then((info: any) => {
-          const hasPro = checkHasPro(info);
-          setIsPro(hasPro);
-          if (!hasPro) {
-            preloadInterstitialAd(false);
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          setLoading(false);
-        });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserId, sessionLoading, hasApiKey]);
 
-      // Dinleyici: satin alma / iptal / yenilenme durumlarini aninda yakala
+  // 2. SDK hazir oldugunda abonelik degisikliklerini dinle ve uygulama one geldiginde tazele
+  // (Google Play / App Store uzerinde yenileme, iptal veya odeme sorunu yasandiginda aninda senkronize olur)
+  useEffect(() => {
+    if (Platform.OS === 'web' || !sdkReady) return;
+
+    let appStateSub: { remove: () => void } | null = null;
+    try {
+      const Purchases = require('react-native-purchases').default;
       const listener = (info: any) => {
+        const uid = activeUserIdRef.current;
+        if (!uid || isPurchasesTransitionInFlight()) {
+          return;
+        }
         const hasPro = checkHasPro(info);
-        setIsPro(hasPro);
+        setProState({ userId: uid, active: hasPro });
       };
       Purchases.addCustomerInfoUpdateListener(listener);
 
+      appStateSub = AppState.addEventListener('change', (nextState) => {
+        if (nextState !== 'active') return;
+        const uid = activeUserIdRef.current;
+        if (!uid || isPurchasesTransitionInFlight()) return;
+        const now = Date.now();
+        if (now - lastForegroundRefreshRef.current < FOREGROUND_REFRESH_MIN_INTERVAL_MS) return;
+        lastForegroundRefreshRef.current = now;
+
+        Purchases.getCustomerInfo()
+          .then((info: any) => {
+            if (activeUserIdRef.current !== uid || isPurchasesTransitionInFlight()) return;
+            const hasPro = checkHasPro(info);
+            setProState({ userId: uid, active: hasPro });
+          })
+          .catch(() => {});
+      });
+
       return () => {
+        appStateSub?.remove();
         try {
           Purchases.removeCustomerInfoUpdateListener(listener);
         } catch {}
       };
     } catch {
-      setTimeout(() => {
-        setLoading(false);
-      }, 0);
+      appStateSub?.remove();
+      return;
     }
-  }, []);
-
-  // 2. Kullanici oturumu acildiginda / kapandiginda RevenueCat user ID senkronizasyonu
-  useEffect(() => {
-    if (Platform.OS === 'web' || !sdkReady) return;
-
-    let cancelled = false;
-
-    try {
-      const Purchases = require('react-native-purchases').default;
-      if (user?.id) {
-        Purchases.logIn(String(user.id))
-          .then(async (res: any) => {
-            if (cancelled) return;
-            let hasPro = checkHasPro(res?.customerInfo);
-            // Cihazdaki Google Play / App Store hesabinda zaten aktif abonelik varsa
-            // ("This product is already active for the user" hatasini onlemek icin) mevcut makbuzu senkronize et
-            if (!hasPro) {
-              try {
-                if (typeof Purchases.syncPurchases === 'function') {
-                  await Purchases.syncPurchases();
-                }
-                const syncedInfo = await Purchases.getCustomerInfo();
-                hasPro = checkHasPro(syncedInfo);
-              } catch {}
-            }
-            if (cancelled) return;
-            setIsPro(hasPro);
-            if (!hasPro) {
-              preloadInterstitialAd(false);
-            }
-          })
-          .catch(() => {});
-      } else {
-        Purchases.isAnonymous()
-          .then((isAnon: boolean) => {
-            if (cancelled) return;
-            setIsPro(false);
-            if (isAnon) return;
-            return Purchases.logOut().catch(() => {});
-          })
-          .catch(() => {});
-      }
-    } catch {}
-
-    return () => {
-      cancelled = true;
-    };
-  }, [user?.id, sdkReady]);
+  }, [sdkReady]);
 
   // 3. Durumu manuel tazeleyici
   const refreshSubscription = useCallback(async () => {
-    if (Platform.OS === 'web' || !sdkReady) return;
+    const uid = activeUserIdRef.current;
+    if (Platform.OS === 'web' || !sdkReady || !uid) return;
     try {
       const Purchases = require('react-native-purchases').default;
       const info = await Purchases.getCustomerInfo();
+      if (activeUserIdRef.current !== uid || isPurchasesTransitionInFlight()) return;
       const hasPro = checkHasPro(info);
-      setIsPro(hasPro);
+      setProState({ userId: uid, active: hasPro });
       if (!hasPro) {
         preloadInterstitialAd(false);
       }
@@ -171,7 +169,7 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
 
   // 4. Paywall acma fonksiyonu (RevenueCat Dashboard uzerinde tasarlanan Paywall)
   const presentPaywall = useCallback(async (): Promise<boolean> => {
-    if (Platform.OS === 'web') return false;
+    if (Platform.OS === 'web' || !currentUserId) return false;
     if (isPro) return true;
 
     if (!sdkReady) {
@@ -187,11 +185,11 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
       const { PAYWALL_RESULT } = require('react-native-purchases-ui');
       const Purchases = require('react-native-purchases').default;
 
-      // Paywall acilmadan once cihazda aktif bir abonelik varsa senkronize et
       try {
         const preInfo = await Purchases.getCustomerInfo();
+        if (activeUserIdRef.current !== currentUserId) return false;
         if (checkHasPro(preInfo)) {
-          setIsPro(true);
+          setProState({ userId: currentUserId, active: true });
           return true;
         }
       } catch {}
@@ -199,20 +197,11 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
       const result = await RevenueCatUI.presentPaywall({ displayCloseButton: true });
       if (result === PAYWALL_RESULT.PURCHASED || result === PAYWALL_RESULT.RESTORED) {
         const info = await Purchases.getCustomerInfo();
+        if (activeUserIdRef.current !== currentUserId) return false;
         const hasPro = checkHasPro(info);
-        setIsPro(hasPro);
+        setProState({ userId: currentUserId, active: hasPro });
         return hasPro;
       }
-
-      // Kullanici "This product is already active for the user" uyarisi alip paywall'u kapattiysa
-      // mevcut magaza aboneligini otomatik geri yukle / senkronize et
-      try {
-        const restoredInfo = await Purchases.restorePurchases();
-        if (checkHasPro(restoredInfo)) {
-          setIsPro(true);
-          return true;
-        }
-      } catch {}
 
       if (result === PAYWALL_RESULT.ERROR) {
         Alert.alert(
@@ -228,22 +217,23 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
       );
       return false;
     }
-  }, [isPro, sdkReady]);
+  }, [isPro, sdkReady, currentUserId]);
 
-  // 5. Satin alimlari geri yukleme fonksiyonu
+  // 5. Satin alimlari geri yukleme fonksiyonu (yalnizca kullanici acikca talep ettiginde)
   const restorePurchases = useCallback(async (): Promise<boolean> => {
-    if (Platform.OS === 'web' || !sdkReady) return false;
+    if (Platform.OS === 'web' || !sdkReady || !currentUserId) return false;
 
     try {
       const Purchases = require('react-native-purchases').default;
       const info = await Purchases.restorePurchases();
+      if (activeUserIdRef.current !== currentUserId) return false;
       const hasPro = checkHasPro(info);
-      setIsPro(hasPro);
+      setProState({ userId: currentUserId, active: hasPro });
       return hasPro;
     } catch (err) {
       throw err;
     }
-  }, [sdkReady]);
+  }, [sdkReady, currentUserId]);
 
   const value = useMemo(
     () => ({

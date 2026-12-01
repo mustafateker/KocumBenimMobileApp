@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
   Modal,
@@ -19,7 +19,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppDialog } from '@/components/app-dialog';
 import { GhostButton, IconButton, NeonButton, PressScale } from '@/components/button';
+import { RewardChoiceModal } from '@/components/reward-choice-modal';
 import { Txt } from '@/components/ui';
+import { preloadRewardedAd, showRewardedAd } from '@/lib/ads';
 import { createQuestion } from '@/lib/api';
 import { logHandledError } from '@/lib/crash-reporter';
 import { getSubjectNamesForGrade } from '@/lib/maarif-curriculum';
@@ -27,7 +29,13 @@ import { discardPhoto, localImageUri } from '@/lib/photo-store';
 import { useSession, useStudent } from '@/lib/session';
 import { useSubscription } from '@/lib/subscription';
 import type { CanvasItem } from '@/lib/types';
-import { canAskQuestion, recordQuestionSent } from '@/lib/usage-limits';
+import {
+  FREE_DAILY_AD_QUESTION_LIMIT,
+  canAskQuestion,
+  getFreeAdQuestionStatus,
+  recordFreeAdQuestionSent,
+  recordQuestionSent,
+} from '@/lib/usage-limits';
 import { Accent, Border, DetailAccent, Font, OnColor, Palette, Radius, Space, pillRadius } from '@/theme/tokens';
 
 /** Kalem paleti — fotograf uzerinde okunakli kalsin diye doygun renkler. */
@@ -59,6 +67,16 @@ export default function Annotate() {
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [uploadError, setUploadError] = useState<{ message: string; code: string } | null>(null);
+  const [choiceModalOpen, setChoiceModalOpen] = useState(false);
+  const [freeAdRemaining, setFreeAdRemaining] = useState<number>(FREE_DAILY_AD_QUESTION_LIMIT);
+  const [adLoading, setAdLoading] = useState(false);
+  const [adNotice, setAdNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isPro) return;
+    preloadRewardedAd(false);
+    void getFreeAdQuestionStatus().then((s) => setFreeAdRemaining(s.remaining));
+  }, [isPro]);
 
   /** Metin araci: dokunulan noktaya not birakma penceresi. */
   const [textDraft, setTextDraft] = useState<{ x: number; y: number; value: string } | null>(null);
@@ -163,13 +181,59 @@ export default function Annotate() {
   const undo = useCallback(() => setItems((prev) => prev.slice(0, -1)), []);
   const clear = useCallback(() => setItems([]), []);
 
+  const submitQuestion = useCallback(
+    async (viaFreeAd: boolean) => {
+      if (saving || !uri) return;
+      setSaving(true);
+      try {
+        await createQuestion({
+          imageUri: uri,
+          strokes: { w: frame.w, h: frame.h, items },
+          note: note.trim(),
+          subject: selectedSubject,
+        });
+        if (viaFreeAd) {
+          await recordFreeAdQuestionSent().catch(() => {});
+        } else {
+          await recordQuestionSent().catch(() => {});
+        }
+        await refresh();
+        // Sunucuda duruyor; yerel kopyayi tutmaya gerek yok.
+        discardPhoto(uri);
+        // Gonderdikten sonra kamera yerine listeye dus: ogrenci sorusunun
+        // gittigini gorsun.
+        router.replace({ pathname: '/student/questions', params: { mode: 'list' } });
+        // `saving` bilerek sifirlanmiyor ve bu satirdan sonra state'e
+        // dokunulmuyor: `router.replace` bu tam ekran modali sokmeye baslarken
+        // ayni karede setState yapmak Fabric'i
+        // "addViewAt: the specified child already has a parent" mount hatasina
+        // (kirmizi ekran) dusuruyordu. Ekran zaten kapandigi icin bayragi
+        // sifirlamaya gerek de yok.
+      } catch (err) {
+        // Mesaji ekrana bir metin satiri olarak basmiyoruz: alt panele sonradan
+        // gorunur bir yazi eklemek ayni mount hatasini tetikliyor.
+        const entry = logHandledError('QUESTION_UPLOAD', err);
+        setUploadError({ message: entry.message, code: entry.code });
+        setSaving(false);
+      }
+    },
+    [saving, uri, frame.w, frame.h, items, note, selectedSubject, refresh, router]
+  );
+
   const send = useCallback(async () => {
     if (saving || !uri) return;
+    Keyboard.dismiss();
+
     if (!isPro) {
-      await presentPaywall();
+      const status = await getFreeAdQuestionStatus();
+      setFreeAdRemaining(status.remaining);
+      setAdNotice(null);
+      preloadRewardedAd(false);
+      setChoiceModalOpen(true);
       return;
     }
-    const check = await canAskQuestion(isPro);
+
+    const check = await canAskQuestion(true);
     if (!check.allowed) {
       setUploadError({
         message: 'Aylık soru gönderme limitinizi doldurdunuz (60/60). Yeni fatura döneminde limitiniz yenilenecektir.',
@@ -177,35 +241,53 @@ export default function Annotate() {
       });
       return;
     }
-    setSaving(true);
-    try {
-      await createQuestion({
-        imageUri: uri,
-        strokes: { w: frame.w, h: frame.h, items },
-        note: note.trim(),
-        subject: selectedSubject,
-      });
-      await recordQuestionSent().catch(() => {});
-      await refresh();
-      // Sunucuda duruyor; yerel kopyayi tutmaya gerek yok.
-      discardPhoto(uri);
-      // Gonderdikten sonra kamera yerine listeye dus: ogrenci sorusunun
-      // gittigini gorsun.
-      router.replace({ pathname: '/student/questions', params: { mode: 'list' } });
-      // `saving` bilerek sifirlanmiyor ve bu satirdan sonra state'e
-      // dokunulmuyor: `router.replace` bu tam ekran modali sokmeye baslarken
-      // ayni karede setState yapmak Fabric'i
-      // "addViewAt: the specified child already has a parent" mount hatasina
-      // (kirmizi ekran) dusuruyordu. Ekran zaten kapandigi icin bayragi
-      // sifirlamaya gerek de yok.
-    } catch (err) {
-      // Mesaji ekrana bir metin satiri olarak basmiyoruz: alt panele sonradan
-      // gorunur bir yazi eklemek ayni mount hatasini tetikliyor.
-      const entry = logHandledError('QUESTION_UPLOAD', err);
-      setUploadError({ message: entry.message, code: entry.code });
-      setSaving(false);
+
+    await submitQuestion(false);
+  }, [saving, uri, isPro, submitQuestion]);
+
+  const handleWatchAdAndSend = useCallback(async () => {
+    if (adLoading || saving) return;
+    const status = await getFreeAdQuestionStatus();
+    setFreeAdRemaining(status.remaining);
+    if (!status.canSendWithAd) {
+      setAdNotice('Bugünkü 2 reklamlı soru gönderme hakkını doldurdun.');
+      return;
     }
-  }, [saving, uri, isPro, presentPaywall, frame.w, frame.h, items, note, selectedSubject, refresh, router]);
+
+    setAdLoading(true);
+    setAdNotice(null);
+    const res = await showRewardedAd(false);
+    setAdLoading(false);
+
+    if (res.rewarded) {
+      setChoiceModalOpen(false);
+      await submitQuestion(true);
+      return;
+    }
+
+    if (res.reason === 'dismissed') {
+      setAdNotice('Sorunu gönderebilmek için video reklamı sonuna kadar izlemen gerekiyor.');
+    } else {
+      setAdNotice("Şu an reklam yüklenemedi. Birkaç saniye sonra tekrar dene veya Koçum Pro'ya geç.");
+    }
+  }, [adLoading, saving, submitQuestion]);
+
+  const handleUpgradeAndSend = useCallback(async () => {
+    if (adLoading || saving) return;
+    setChoiceModalOpen(false);
+    const upgraded = await presentPaywall();
+    if (!upgraded) return;
+
+    const check = await canAskQuestion(true);
+    if (!check.allowed) {
+      setUploadError({
+        message: 'Aylık soru gönderme limitinizi doldurdunuz (60/60). Yeni fatura döneminde limitiniz yenilenecektir.',
+        code: 'QUESTION_QUOTA_EXCEEDED',
+      });
+      return;
+    }
+    await submitQuestion(false);
+  }, [adLoading, saving, presentPaywall, submitQuestion]);
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
@@ -386,6 +468,28 @@ export default function Annotate() {
           </View>
         </View>
       </Modal>
+
+      <RewardChoiceModal
+        visible={choiceModalOpen}
+        icon="help-circle-outline"
+        title="Sorunu Göndermeye Hazırsın"
+        message={
+          freeAdRemaining > 0
+            ? `Kısa bir video reklam izleyerek bu sorunu hemen gönderebilir (bugün kalan hakkın: ${freeAdRemaining}/${FREE_DAILY_AD_QUESTION_LIMIT}) ya da Koçum Pro'ya geçerek reklamsız ayda 60 soru sorabilirsin.`
+            : "Bugünkü 2 reklamlı soru gönderme hakkını kullandın. Reklamsız ayda 60 soru hakkı için Koçum Pro'ya geçebilir veya yarın tekrar deneyebilirsin."
+        }
+        adLabel={`Reklam İzle ve Gönder (${freeAdRemaining}/${FREE_DAILY_AD_QUESTION_LIMIT})`}
+        proLabel="Koçum Pro'ya Geç (Reklamsız)"
+        canWatchAd={freeAdRemaining > 0}
+        adLoading={adLoading}
+        adNotice={adNotice}
+        onWatchAd={() => void handleWatchAdAndSend()}
+        onUpgradePro={() => void handleUpgradeAndSend()}
+        onCancel={() => {
+          setChoiceModalOpen(false);
+          setAdNotice(null);
+        }}
+      />
 
       <AppDialog
         visible={uploadError !== null}

@@ -13,18 +13,27 @@ import {
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AppDialog } from '@/components/app-dialog';
 import { PressScale } from '@/components/button';
 import { MenuButton, NotificationBell } from '@/components/header-actions';
 import { RaccoonIcon } from '@/components/raccoon-icon';
+import { RewardChoiceModal } from '@/components/reward-choice-modal';
 import { ScreenBackground, ScreenHeader } from '@/components/screen';
 import { Card, Txt } from '@/components/ui';
+import { preloadRewardedAd, showRewardedAd } from '@/lib/ads';
 import { getAiCoachContext, sendAiCoachMessage } from '@/lib/api';
 import { markAiCoachUsed, triggerPlayReviewOnLeaveAiCoach } from '@/lib/play-review';
 import { useStudent } from '@/lib/session';
 import { useSubscription } from '@/lib/subscription';
 import type { AiChatMessage, AiCoachContext } from '@/lib/types';
-import { canUseAi, consumeAiQuota, getRemainingAiQuota } from '@/lib/usage-limits';
+import {
+  FREE_DAILY_AI_LIMIT,
+  MAX_DAILY_AI_REWARDED_ADS,
+  REWARDED_AD_AI_BONUS,
+  canUseAi,
+  consumeAiQuota,
+  getAiQuotaStatus,
+  grantAiBonusFromAd,
+} from '@/lib/usage-limits';
 import { Accent, Border, DetailAccent, Font, OnColor, Palette, Radius, Space, pillRadius } from '@/theme/tokens';
 
 const QUICK_QUESTIONS = [
@@ -67,17 +76,23 @@ export default function AiCoachScreen() {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [quotaDialogOpen, setQuotaDialogOpen] = useState(false);
-  const [remainingAi, setRemainingAi] = useState<number>(isPro ? Infinity : 1);
+  const [remainingAi, setRemainingAi] = useState<number>(isPro ? Infinity : FREE_DAILY_AI_LIMIT);
+  const [remainingAdUnlocks, setRemainingAdUnlocks] = useState<number>(MAX_DAILY_AI_REWARDED_ADS);
+  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
+  const [adLoading, setAdLoading] = useState(false);
+  const [adNotice, setAdNotice] = useState<string | null>(null);
 
   const updateQuota = useCallback(async () => {
-    const rem = await getRemainingAiQuota(isPro);
-    setRemainingAi(rem);
+    const status = await getAiQuotaStatus(isPro);
+    setRemainingAi(status.remaining);
+    setRemainingAdUnlocks(status.remainingAdUnlocks);
   }, [isPro]);
 
   useFocusEffect(
     useCallback(() => {
-      updateQuota();
-    }, [updateQuota])
+      void updateQuota();
+      preloadRewardedAd(isPro);
+    }, [updateQuota, isPro])
   );
 
   const loadContext = useCallback(async () => {
@@ -125,12 +140,17 @@ export default function AiCoachScreen() {
   );
 
   const handleSend = useCallback(
-    async (textToSend?: string) => {
+    async (textToSend?: string, overridePro = false) => {
       const trimmed = (textToSend ?? input).trim();
       if (!trimmed || sending) return;
 
-      const allowed = await canUseAi(isPro);
+      const effectivePro = isPro || overridePro;
+      const allowed = await canUseAi(effectivePro);
       if (!allowed) {
+        setPendingPrompt(trimmed);
+        setAdNotice(null);
+        void updateQuota();
+        preloadRewardedAd(false);
         setQuotaDialogOpen(true);
         return;
       }
@@ -139,12 +159,16 @@ export default function AiCoachScreen() {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
       }
 
-      const consumed = await consumeAiQuota(isPro);
+      const consumed = await consumeAiQuota(effectivePro);
       if (!consumed.success) {
+        setPendingPrompt(trimmed);
+        setAdNotice(null);
+        void updateQuota();
         setQuotaDialogOpen(true);
         return;
       }
       setRemainingAi(consumed.remaining);
+      setPendingPrompt(null);
       void markAiCoachUsed();
 
       const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -259,8 +283,49 @@ export default function AiCoachScreen() {
       student.name,
       student.nickname,
       isPro,
+      updateQuota,
     ]
   );
+
+  const handleWatchAdForAi = useCallback(async () => {
+    if (adLoading) return;
+    setAdLoading(true);
+    setAdNotice(null);
+    const res = await showRewardedAd(isPro);
+    setAdLoading(false);
+
+    if (res.rewarded) {
+      const status = await grantAiBonusFromAd();
+      setRemainingAi(status.remaining);
+      setRemainingAdUnlocks(status.remainingAdUnlocks);
+      setQuotaDialogOpen(false);
+      const queued = pendingPrompt;
+      setPendingPrompt(null);
+      if (queued) {
+        void handleSend(queued);
+      }
+      return;
+    }
+
+    if (res.reason === 'dismissed') {
+      setAdNotice('Ödül kazanmak için video reklamı sonuna kadar izlemen gerekiyor.');
+    } else {
+      setAdNotice("Şu an reklam yüklenemedi. Birkaç saniye sonra tekrar dene veya Koçum Pro'ya geç.");
+    }
+  }, [adLoading, isPro, pendingPrompt, handleSend]);
+
+  const handleUpgradeFromQuotaModal = useCallback(async () => {
+    setQuotaDialogOpen(false);
+    const upgraded = await presentPaywall();
+    if (upgraded) {
+      setRemainingAi(Infinity);
+      const queued = pendingPrompt;
+      setPendingPrompt(null);
+      if (queued) {
+        void handleSend(queued, true);
+      }
+    }
+  }, [presentPaywall, pendingPrompt, handleSend]);
 
   const displayGrade = context?.student?.grade ?? student.grade ?? '8. Sınıf';
   const targetMinutes = context?.student?.targetMinutes ?? 60;
@@ -288,18 +353,31 @@ export default function AiCoachScreen() {
           <View style={styles.quotaRow}>
             <PressScale
               onPress={() => {
-                if (!isPro) void presentPaywall();
+                if (isPro) return;
+                if (remainingAi <= 0 && remainingAdUnlocks > 0) {
+                  setAdNotice(null);
+                  preloadRewardedAd(false);
+                  setQuotaDialogOpen(true);
+                } else {
+                  void presentPaywall();
+                }
               }}
               scaleTo={0.97}
             >
               <View style={isPro ? styles.quotaProBadge : styles.quotaFreeBadge}>
                 <Ionicons
-                  name={isPro ? 'sparkles' : 'hourglass-outline'}
+                  name={isPro ? 'sparkles' : remainingAi > 0 ? 'hourglass-outline' : 'play-circle-outline'}
                   size={12}
                   color={isPro ? Accent : Palette.gold}
                 />
                 <Txt variant="tiny" color={isPro ? Accent : Palette.gold} style={styles.quotaBadgeText}>
-                  {isPro ? 'Koçum Pro · Sınırsız AI' : `Günlük Kalan AI: ${remainingAi} / 1 (Yükselt)`}
+                  {isPro
+                    ? 'Koçum Pro · Sınırsız AI'
+                    : remainingAi > 0
+                      ? `Kalan AI Mesaj: ${remainingAi} · Pro ile Sınırsız`
+                      : remainingAdUnlocks > 0
+                        ? `Hak Bitti · Reklam İzle (+${REWARDED_AD_AI_BONUS}) veya Pro`
+                        : 'Günlük AI Limiti Doldu (Yükselt)'}
                 </Txt>
               </View>
             </PressScale>
@@ -421,18 +499,26 @@ export default function AiCoachScreen() {
         </KeyboardStickyView>
       </View>
 
-      <AppDialog
+      <RewardChoiceModal
         visible={quotaDialogOpen}
         icon="sparkles"
-        title="Günlük Yapay Zeka Limiti Doldu"
-        message="Ücretsiz planda günlük 1 yapay zeka kullanım hakkı bulunmaktadır. Sınırsız Koçum AI sohbeti ve rehberliği için Koçum Pro'ya geçebilirsin."
-        confirmLabel="Pro'ya Geç"
-        cancelLabel="Kapat"
-        onConfirm={() => {
+        title="AI Mesaj Hakkın Bitti"
+        message={
+          remainingAdUnlocks > 0
+            ? `Kısa bir video reklam izleyerek anında +${REWARDED_AD_AI_BONUS} AI mesaj hakkı kazanabilir (bugün kalan reklam hakkın: ${remainingAdUnlocks}/${MAX_DAILY_AI_REWARDED_ADS}) veya Koçum Pro ile sınırsız sohbet edebilirsin.`
+            : "Bugünkü tüm ücretsiz ve reklamlı AI mesaj haklarını kullandın. Sınırsız Koçum AI sohbeti ve rehberliği için Koçum Pro'ya geçebilirsin."
+        }
+        adLabel={`Reklam İzle (+${REWARDED_AD_AI_BONUS} Mesaj)`}
+        proLabel="Koçum Pro'ya Geç (Sınırsız)"
+        canWatchAd={remainingAdUnlocks > 0}
+        adLoading={adLoading}
+        adNotice={adNotice}
+        onWatchAd={() => void handleWatchAdForAi()}
+        onUpgradePro={() => void handleUpgradeFromQuotaModal()}
+        onCancel={() => {
           setQuotaDialogOpen(false);
-          void presentPaywall();
+          setAdNotice(null);
         }}
-        onCancel={() => setQuotaDialogOpen(false)}
       />
     </ScreenBackground>
   );

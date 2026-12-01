@@ -4,9 +4,19 @@ import type { Question } from './types';
 
 const STORAGE_KEY_AI_DAILY = 'kocumbenim.usage.aiDaily';
 const STORAGE_KEY_MONTHLY_QUESTIONS = 'kocumbenim.usage.monthlyQuestions';
+const STORAGE_KEY_DAILY_AD_QUESTIONS = 'kocumbenim.usage.dailyAdQuestions';
 
-export const FREE_DAILY_AI_LIMIT = 1;
+/** Ucretsiz planda gunluk ucretsiz AI mesaj hakki (ilk 3 mesaj reklamsiz). */
+export const FREE_DAILY_AI_LIMIT = 3;
+/** Her 1 odullu video reklam izlendiginde acilan ek AI mesaj hakki (+3 mesaj -> TR eCPM'de ~3x-4x kar marji). */
+export const REWARDED_AD_AI_BONUS = 3;
+/** Ucretsiz kullanicinin gunde en fazla kac kez reklam izleyerek ek AI hakki acabilecegi. */
+export const MAX_DAILY_AI_REWARDED_ADS = 5;
+
+/** Pro kullanicilar icin aylik reklamsiz soru hakki. */
 export const PRO_MONTHLY_QUESTION_LIMIT = 60;
+/** Ucretsiz kullanicilar icin odullu reklam izleyerek gunluk soru gonderme hakki. */
+export const FREE_DAILY_AD_QUESTION_LIMIT = 2;
 
 function getTodayString(): string {
   const d = new Date();
@@ -24,33 +34,76 @@ function getCurrentMonthString(): string {
 }
 
 /* -------------------------------------------------------------------------- */
-/* AI KULLANIM KOTASI (Free: 1/gun, Pro: Sinirsiz)                            */
+/* AI KULLANIM KOTASI (Free: 3 ucretsiz + reklam basina +3, Pro: Sinirsiz)    */
 /* -------------------------------------------------------------------------- */
 
 type AiDailyUsage = {
   date: string;
   count: number;
+  bonusCredits: number;
+  adsWatched: number;
+};
+
+export type AiQuotaStatus = {
+  remaining: number;
+  used: number;
+  totalAvailable: number;
+  adsWatched: number;
+  maxAdsPerDay: number;
+  remainingAdUnlocks: number;
+  canWatchAdForBonus: boolean;
 };
 
 async function loadAiDailyUsage(): Promise<AiDailyUsage> {
   const today = getTodayString();
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY_AI_DAILY);
-    if (!raw) return { date: today, count: 0 };
-    const parsed: AiDailyUsage = JSON.parse(raw);
+    if (!raw) return { date: today, count: 0, bonusCredits: 0, adsWatched: 0 };
+    const parsed = JSON.parse(raw) as Partial<AiDailyUsage>;
     if (parsed.date !== today) {
-      return { date: today, count: 0 };
+      return { date: today, count: 0, bonusCredits: 0, adsWatched: 0 };
     }
-    return parsed;
+    return {
+      date: today,
+      count: typeof parsed.count === 'number' ? parsed.count : 0,
+      bonusCredits: typeof parsed.bonusCredits === 'number' ? parsed.bonusCredits : 0,
+      adsWatched: typeof parsed.adsWatched === 'number' ? parsed.adsWatched : 0,
+    };
   } catch {
-    return { date: today, count: 0 };
+    return { date: today, count: 0, bonusCredits: 0, adsWatched: 0 };
   }
 }
 
-export async function getRemainingAiQuota(isPro: boolean): Promise<number> {
-  if (isPro) return Infinity;
+export async function getAiQuotaStatus(isPro: boolean): Promise<AiQuotaStatus> {
+  if (isPro) {
+    return {
+      remaining: Infinity,
+      used: 0,
+      totalAvailable: Infinity,
+      adsWatched: 0,
+      maxAdsPerDay: MAX_DAILY_AI_REWARDED_ADS,
+      remainingAdUnlocks: 0,
+      canWatchAdForBonus: false,
+    };
+  }
   const usage = await loadAiDailyUsage();
-  return Math.max(0, FREE_DAILY_AI_LIMIT - usage.count);
+  const totalAvailable = FREE_DAILY_AI_LIMIT + usage.bonusCredits;
+  const remaining = Math.max(0, totalAvailable - usage.count);
+  const remainingAdUnlocks = Math.max(0, MAX_DAILY_AI_REWARDED_ADS - usage.adsWatched);
+  return {
+    remaining,
+    used: usage.count,
+    totalAvailable,
+    adsWatched: usage.adsWatched,
+    maxAdsPerDay: MAX_DAILY_AI_REWARDED_ADS,
+    remainingAdUnlocks,
+    canWatchAdForBonus: remainingAdUnlocks > 0,
+  };
+}
+
+export async function getRemainingAiQuota(isPro: boolean): Promise<number> {
+  const status = await getAiQuotaStatus(isPro);
+  return status.remaining;
 }
 
 export async function canUseAi(isPro: boolean): Promise<boolean> {
@@ -63,29 +116,101 @@ export async function consumeAiQuota(isPro: boolean): Promise<{ success: boolean
   if (isPro) {
     return { success: true, remaining: Infinity };
   }
-  const today = getTodayString();
   const usage = await loadAiDailyUsage();
-  if (usage.count >= FREE_DAILY_AI_LIMIT) {
+  const totalAvailable = FREE_DAILY_AI_LIMIT + usage.bonusCredits;
+  if (usage.count >= totalAvailable) {
     return { success: false, remaining: 0 };
   }
   const updated: AiDailyUsage = {
-    date: today,
+    ...usage,
     count: usage.count + 1,
   };
   try {
     await AsyncStorage.setItem(STORAGE_KEY_AI_DAILY, JSON.stringify(updated));
   } catch {}
-  return { success: true, remaining: Math.max(0, FREE_DAILY_AI_LIMIT - updated.count) };
+  return { success: true, remaining: Math.max(0, totalAvailable - updated.count) };
+}
+
+export async function grantAiBonusFromAd(): Promise<AiQuotaStatus> {
+  const usage = await loadAiDailyUsage();
+  if (usage.adsWatched >= MAX_DAILY_AI_REWARDED_ADS) {
+    return getAiQuotaStatus(false);
+  }
+  const updated: AiDailyUsage = {
+    ...usage,
+    bonusCredits: usage.bonusCredits + REWARDED_AD_AI_BONUS,
+    adsWatched: usage.adsWatched + 1,
+  };
+  try {
+    await AsyncStorage.setItem(STORAGE_KEY_AI_DAILY, JSON.stringify(updated));
+  } catch {}
+  return getAiQuotaStatus(false);
 }
 
 /* -------------------------------------------------------------------------- */
-/* GORSEL SORU AYLIK KOTASI (Free: 0, Pro: 60/ay)                              */
+/* GORSEL SORU KOTASI (Pro: 60/ay, Free: Odullu reklam ile 2/gun)             */
 /* -------------------------------------------------------------------------- */
 
 type MonthlyQuestionUsage = {
   month: string;
   count: number;
 };
+
+type DailyAdQuestionUsage = {
+  date: string;
+  count: number;
+};
+
+export type FreeAdQuestionStatus = {
+  used: number;
+  limit: number;
+  remaining: number;
+  canSendWithAd: boolean;
+};
+
+async function loadDailyAdQuestionUsage(): Promise<DailyAdQuestionUsage> {
+  const today = getTodayString();
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY_DAILY_AD_QUESTIONS);
+    if (!raw) return { date: today, count: 0 };
+    const parsed: DailyAdQuestionUsage = JSON.parse(raw);
+    if (parsed.date !== today) {
+      return { date: today, count: 0 };
+    }
+    return { date: today, count: typeof parsed.count === 'number' ? parsed.count : 0 };
+  } catch {
+    return { date: today, count: 0 };
+  }
+}
+
+export async function getFreeAdQuestionStatus(): Promise<FreeAdQuestionStatus> {
+  const usage = await loadDailyAdQuestionUsage();
+  const remaining = Math.max(0, FREE_DAILY_AD_QUESTION_LIMIT - usage.count);
+  return {
+    used: usage.count,
+    limit: FREE_DAILY_AD_QUESTION_LIMIT,
+    remaining,
+    canSendWithAd: remaining > 0,
+  };
+}
+
+export async function recordFreeAdQuestionSent(): Promise<FreeAdQuestionStatus> {
+  const usage = await loadDailyAdQuestionUsage();
+  const updated: DailyAdQuestionUsage = {
+    date: usage.date,
+    count: usage.count + 1,
+  };
+  try {
+    await AsyncStorage.setItem(STORAGE_KEY_DAILY_AD_QUESTIONS, JSON.stringify(updated));
+  } catch {}
+  const remaining = Math.max(0, FREE_DAILY_AD_QUESTION_LIMIT - updated.count);
+  return {
+    used: updated.count,
+    limit: FREE_DAILY_AD_QUESTION_LIMIT,
+    remaining,
+    canSendWithAd: remaining > 0,
+  };
+}
 
 async function loadMonthlyQuestionUsage(): Promise<MonthlyQuestionUsage> {
   const currentMonth = getCurrentMonthString();

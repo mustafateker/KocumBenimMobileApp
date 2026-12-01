@@ -94,7 +94,7 @@
       [
         "react-native-google-mobile-ads",
         {
-          "androidAppId": "ca-app-pub-4455914992803909~7764190271",
+          "androidAppId": "ca-app-pub-4455914992803909~9402275815",
           "iosAppId": "ca-app-pub-4455914992803909~6345051417"
         }
       ],
@@ -201,7 +201,7 @@
     "owner": "triworkster"
   },
   "react-native-google-mobile-ads": {
-    "android_app_id": "ca-app-pub-4455914992803909~7764190271",
+    "android_app_id": "ca-app-pub-4455914992803909~9402275815",
     "ios_app_id": "ca-app-pub-4455914992803909~6345051417"
   }
 }

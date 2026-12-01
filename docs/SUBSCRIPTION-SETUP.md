@@ -109,14 +109,22 @@ Bu dokuman, Kocum Benim mobil uygulamasinda (`KocumBenimMobileApp`) kullanilan R
 - **Test Interstitial Unit (Android):** `ca-app-pub-3940256099942544/1033173712`
 - **Test Interstitial Unit (iOS):** `ca-app-pub-3940256099942544/4411468910`
 
-- **Canli AdMob App ID (Android):** `ca-app-pub-4455914992803909~7764190271`
+- **Canli AdMob App ID (Android):** `ca-app-pub-4455914992803909~9402275815`
 - **Canli AdMob App ID (iOS):** `ca-app-pub-4455914992803909~6345051417`
-- **Canli Interstitial Unit (Android):** `ca-app-pub-4455914992803909/1821598458`
+- **Canli Interstitial Unit (Android):** `ca-app-pub-4455914992803909/8314544525`
 - **Canli Interstitial Unit (iOS):** `ca-app-pub-4455914992803909/9344865257`
+- **Canli Banner Unit (Android):** `ca-app-pub-4455914992803909/6724588691`
+- **Canli Banner Unit (iOS):** `ca-app-pub-4455914992803909/9310776477`
+- **Canli Rewarded Unit (Android):** `ca-app-pub-4455914992803909/4645220261`
+- **Canli Rewarded Unit (iOS):** `ca-app-pub-4455914992803909/1979081365`
 
 Canli reklam birimleri `.env.local` ve `.env.production` dosyasina atanir:
-- `EXPO_PUBLIC_ADMOB_INTERSTITIAL_ANDROID=ca-app-pub-4455914992803909/1821598458`
-- `EXPO_PUBLIC_ADMOB_INTERSTITIAL_IOS=ca-app-pub-4455914992803909/9344865257`
+- `EXPO_PUBLIC_ADMOB_ANDROID_INTERSTITIAL_ID=ca-app-pub-4455914992803909/8314544525`
+- `EXPO_PUBLIC_ADMOB_IOS_INTERSTITIAL_ID=ca-app-pub-4455914992803909/9344865257`
+- `EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID=ca-app-pub-4455914992803909/6724588691`
+- `EXPO_PUBLIC_ADMOB_IOS_BANNER_ID=ca-app-pub-4455914992803909/9310776477`
+- `EXPO_PUBLIC_ADMOB_ANDROID_REWARDED_ID=ca-app-pub-4455914992803909/4645220261`
+- `EXPO_PUBLIC_ADMOB_IOS_REWARDED_ID=ca-app-pub-4455914992803909/1979081365`
 
 ### 5.2. 30 Dakikalik Global Reklam Soguma Suresi (Cooldown)
 - Uygulama icerisindeki tum gecis reklamlari merkezi `src/lib/ads.ts` dosyasindaki `showInterstitialIfEligible` fonksiyonu uzerinden gosterilir.

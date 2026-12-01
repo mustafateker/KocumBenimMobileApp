@@ -17,6 +17,19 @@ let unsubscribeClosed: (() => void) | null = null;
 let unsubscribeError: (() => void) | null = null;
 let adsInitPromise: Promise<void> | null = null;
 
+// Odullu (Rewarded) video reklam durumu
+let rewardedAdInstance: any = null;
+let isRewardedLoaded = false;
+let isRewardedLoading = false;
+let isRewardedShowing = false;
+let unsubRewardedLoaded: (() => void) | null = null;
+let unsubRewardedError: (() => void) | null = null;
+
+export type RewardedAdResult = {
+  rewarded: boolean;
+  reason?: 'pro' | 'not_configured' | 'unavailable' | 'dismissed' | 'error';
+};
+
 async function initMobileAdsSdk(): Promise<void> {
   try {
     const mobileAdsModule = require('react-native-google-mobile-ads');
@@ -83,15 +96,16 @@ async function setLastShownAt(timestamp: number): Promise<void> {
 function getAdUnitId(): string {
   if (Platform.OS === 'web') return '';
   try {
-    const { TestIds } = require('react-native-google-mobile-ads');
     if (__DEV__) {
+      const { TestIds } = require('react-native-google-mobile-ads');
       return TestIds.INTERSTITIAL;
     }
     const isIos = Platform.OS === 'ios';
     const releaseId = isIos
       ? process.env.EXPO_PUBLIC_ADMOB_IOS_INTERSTITIAL_ID
       : process.env.EXPO_PUBLIC_ADMOB_ANDROID_INTERSTITIAL_ID;
-    return (releaseId && releaseId.trim().length > 0) ? releaseId.trim() : TestIds.INTERSTITIAL;
+    // Canli derlemede ID tanimli degilse ASLA TestIds'e dusme; reklami sessizce atla
+    return releaseId && releaseId.trim().length > 0 ? releaseId.trim() : '';
   } catch {
     return '';
   }
@@ -100,18 +114,209 @@ function getAdUnitId(): string {
 export function getBannerAdUnitId(): string {
   if (Platform.OS === 'web') return '';
   try {
-    const { TestIds } = require('react-native-google-mobile-ads');
     if (__DEV__) {
+      const { TestIds } = require('react-native-google-mobile-ads');
       return TestIds.ADAPTIVE_BANNER;
     }
     const isIos = Platform.OS === 'ios';
     const releaseId = isIos
       ? process.env.EXPO_PUBLIC_ADMOB_IOS_BANNER_ID
       : process.env.EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID;
-    return (releaseId && releaseId.trim().length > 0) ? releaseId.trim() : TestIds.ADAPTIVE_BANNER;
+    // Canli derlemede ID tanimli degilse ASLA TestIds'e dusme; banner'i gizle
+    return releaseId && releaseId.trim().length > 0 ? releaseId.trim() : '';
   } catch {
     return '';
   }
+}
+
+export function getRewardedAdUnitId(): string {
+  if (Platform.OS === 'web') return '';
+  try {
+    if (__DEV__) {
+      const { TestIds } = require('react-native-google-mobile-ads');
+      return TestIds.REWARDED;
+    }
+    const isIos = Platform.OS === 'ios';
+    const releaseId = isIos
+      ? process.env.EXPO_PUBLIC_ADMOB_IOS_REWARDED_ID
+      : process.env.EXPO_PUBLIC_ADMOB_ANDROID_REWARDED_ID;
+    // Canli derlemede ID tanimli degilse ASLA TestIds'e dusme
+    return releaseId && releaseId.trim().length > 0 ? releaseId.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+function cleanupRewardedAd(): void {
+  unsubRewardedLoaded?.();
+  unsubRewardedError?.();
+  unsubRewardedLoaded = null;
+  unsubRewardedError = null;
+  rewardedAdInstance = null;
+  isRewardedLoaded = false;
+  isRewardedLoading = false;
+}
+
+export function preloadRewardedAd(isPro = false): void {
+  if (isPro || Platform.OS === 'web') return;
+  if (isRewardedLoaded || isRewardedLoading || isRewardedShowing) return;
+
+  const unitId = getRewardedAdUnitId();
+  if (!unitId) return;
+
+  ensureAdsInitialized()
+    .then(() => {
+      if (isRewardedLoaded || isRewardedLoading || isRewardedShowing) return;
+      try {
+        const { RewardedAd, RewardedAdEventType, AdEventType } = require('react-native-google-mobile-ads');
+        cleanupRewardedAd();
+
+        const ad = RewardedAd.createForAdRequest(unitId, {
+          requestNonPersonalizedAdsOnly: true,
+        });
+        rewardedAdInstance = ad;
+        isRewardedLoading = true;
+
+        unsubRewardedLoaded = ad.addAdEventListener(RewardedAdEventType.LOADED, () => {
+          isRewardedLoaded = true;
+          isRewardedLoading = false;
+        });
+
+        unsubRewardedError = ad.addAdEventListener(AdEventType.ERROR, () => {
+          cleanupRewardedAd();
+        });
+
+        ad.load();
+      } catch {
+        cleanupRewardedAd();
+      }
+    })
+    .catch(() => {});
+}
+
+/**
+ * Kullanicinin istegiyle odullu video reklam (Rewarded Video) gosterir.
+ * Kullanici videoyu sonuna kadar izleyip odul kazanirsa `{ rewarded: true }` doner.
+ */
+export async function showRewardedAd(isPro = false): Promise<RewardedAdResult> {
+  if (isPro) return { rewarded: true, reason: 'pro' };
+  if (Platform.OS === 'web') return { rewarded: false, reason: 'unavailable' };
+  if (isRewardedShowing) return { rewarded: false, reason: 'unavailable' };
+
+  const unitId = getRewardedAdUnitId();
+  if (!unitId) {
+    return { rewarded: false, reason: 'not_configured' };
+  }
+
+  await ensureAdsInitialized();
+  isRewardedShowing = true;
+
+  return new Promise<RewardedAdResult>((resolve) => {
+    let settled = false;
+    let earnedReward = false;
+    let loadTimeoutId: ReturnType<typeof setTimeout> | null = null;
+    let unsubLoadedLocal: (() => void) | null = null;
+    let unsubEarned: (() => void) | null = null;
+    let unsubClosed: (() => void) | null = null;
+    let unsubErrorLocal: (() => void) | null = null;
+
+    const cleanupLocal = () => {
+      if (loadTimeoutId) {
+        clearTimeout(loadTimeoutId);
+        loadTimeoutId = null;
+      }
+      try {
+        unsubLoadedLocal?.();
+        unsubEarned?.();
+        unsubClosed?.();
+        unsubErrorLocal?.();
+      } catch {}
+      unsubLoadedLocal = null;
+      unsubEarned = null;
+      unsubClosed = null;
+      unsubErrorLocal = null;
+    };
+
+    const finish = (result: RewardedAdResult) => {
+      if (settled) return;
+      settled = true;
+      isRewardedShowing = false;
+      cleanupLocal();
+      cleanupRewardedAd();
+      setTimeout(() => {
+        preloadRewardedAd(false);
+      }, 3000);
+      resolve(result);
+    };
+
+    try {
+      const { RewardedAd, RewardedAdEventType, AdEventType } = require('react-native-google-mobile-ads');
+
+      const attachAndShow = (ad: any) => {
+        unsubEarned = ad.addAdEventListener(RewardedAdEventType.EARNED_REWARD, () => {
+          earnedReward = true;
+        });
+
+        unsubClosed = ad.addAdEventListener(AdEventType.CLOSED, () => {
+          finish({
+            rewarded: earnedReward,
+            reason: earnedReward ? undefined : 'dismissed',
+          });
+        });
+
+        unsubErrorLocal = ad.addAdEventListener(AdEventType.ERROR, () => {
+          finish({ rewarded: false, reason: 'unavailable' });
+        });
+
+        ad.show().catch(() => {
+          finish({ rewarded: false, reason: 'error' });
+        });
+      };
+
+      if (rewardedAdInstance && isRewardedLoaded) {
+        const readyAd = rewardedAdInstance;
+        unsubRewardedLoaded?.();
+        unsubRewardedError?.();
+        unsubRewardedLoaded = null;
+        unsubRewardedError = null;
+        isRewardedLoaded = false;
+        isRewardedLoading = false;
+        attachAndShow(readyAd);
+        return;
+      }
+
+      // Henuz onyuklenmemisse taze bir RewardedAd olustur ve 10 sn icinde yukle
+      cleanupRewardedAd();
+      const freshAd = RewardedAd.createForAdRequest(unitId, {
+        requestNonPersonalizedAdsOnly: true,
+      });
+      rewardedAdInstance = freshAd;
+
+      loadTimeoutId = setTimeout(() => {
+        finish({ rewarded: false, reason: 'unavailable' });
+      }, 10000);
+
+      unsubLoadedLocal = freshAd.addAdEventListener(RewardedAdEventType.LOADED, () => {
+        if (loadTimeoutId) {
+          clearTimeout(loadTimeoutId);
+          loadTimeoutId = null;
+        }
+        unsubLoadedLocal?.();
+        unsubLoadedLocal = null;
+        unsubErrorLocal?.();
+        unsubErrorLocal = null;
+        attachAndShow(freshAd);
+      });
+
+      unsubErrorLocal = freshAd.addAdEventListener(AdEventType.ERROR, () => {
+        finish({ rewarded: false, reason: 'unavailable' });
+      });
+
+      freshAd.load();
+    } catch {
+      finish({ rewarded: false, reason: 'error' });
+    }
+  });
 }
 
 function setupInterstitialAd() {

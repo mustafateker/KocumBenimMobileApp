@@ -21,6 +21,7 @@ import {
 import { CacheKeys, CacheTTL, clearAllAppCache, getCachedData, setCachedData } from './cache';
 import { useErrorDialog } from './error-dialog';
 import { registerForPushNotifications } from './push-notifications';
+import { logOutRevenueCat } from './purchases-session';
 import { signOutGoogleSilently } from './social-auth';
 import type { Student } from './types';
 
@@ -206,6 +207,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       clearAllAppCache(),
       AsyncStorage.removeItem(AUTH_PROVIDER_KEY).catch(() => {}),
       signOutGoogleSilently(),
+      logOutRevenueCat(),
     ]);
     setUser(null);
     setAuthProvider(null);
