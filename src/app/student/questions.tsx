@@ -14,6 +14,7 @@ import { getQuestions, resolveQuestion } from '@/lib/api';
 import { logHandledError } from '@/lib/crash-reporter';
 import { relativeTime } from '@/lib/date';
 import { persistCapturedPhoto } from '@/lib/photo-store';
+import { posthog } from '@/lib/posthog';
 import { useStudent } from '@/lib/session';
 import type { Question, QuestionStatus } from '@/lib/types';
 import { Accent, DetailAccent, OnColor, Palette, Radius, Space, pillRadius } from '@/theme/tokens';
@@ -252,13 +253,16 @@ function QuestionCard({ question, onResolved }: { question: Question; onResolved
     try {
       const updated = await resolveQuestion(question.id);
       onResolved(updated);
+      posthog?.capture('question_resolved', {
+        previous_status: question.status,
+      });
     } catch (err) {
       // Aglama hatasi karti bozmasin; kullanici tekrar deneyebilir.
       logHandledError('QUESTION_RESOLVE', err);
     } finally {
       setBusy(false);
     }
-  }, [question.id, onResolved]);
+  }, [question.id, question.status, onResolved]);
 
   return (
     <Card accent={meta.color} style={styles.questionCard}>

@@ -22,6 +22,7 @@ import { Txt } from '@/components/ui';
 import { createQuestion } from '@/lib/api';
 import { logHandledError } from '@/lib/crash-reporter';
 import { discardPhoto, localImageUri } from '@/lib/photo-store';
+import { posthog } from '@/lib/posthog';
 import { useSession, useStudent } from '@/lib/session';
 import type { CanvasItem } from '@/lib/types';
 import { Accent, Border, DetailAccent, OnColor, Palette, Radius, Space, pillRadius } from '@/theme/tokens';
@@ -163,6 +164,10 @@ export default function Annotate() {
         note: note.trim(),
       });
       await refresh();
+      posthog?.capture('question_submitted', {
+        annotation_count: items.length,
+        has_note: note.trim().length > 0,
+      });
       // Sunucuda duruyor; yerel kopyayi tutmaya gerek yok.
       discardPhoto(uri);
       // Gonderdikten sonra kamera yerine listeye dus: ogrenci sorusunun

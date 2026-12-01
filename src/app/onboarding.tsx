@@ -8,6 +8,7 @@ import { GhostButton, NeonButton } from '@/components/button';
 import { PatternBackground } from '@/components/pattern-background';
 import { IconBubble, TextField, Txt } from '@/components/ui';
 import { completeOnboarding } from '@/lib/api';
+import { posthog } from '@/lib/posthog';
 import {
   ALL_STEPS,
   CAREERS,
@@ -164,6 +165,11 @@ export default function Onboarding() {
       // refresh()) zaten basarili olmus bu islemi geciktirip kullaniciyi
       // /student -> onboarding yonlendirme dongusune sokmasin.
       setUser(updated);
+      posthog?.capture('onboarding_completed', {
+        grade: form.grade,
+        math_topic_count: form.mathTopics.length,
+        motivation_count: form.motivation.length,
+      });
       router.replace('/student');
     } finally {
       setSaving(false);

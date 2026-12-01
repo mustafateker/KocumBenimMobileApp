@@ -8,6 +8,7 @@ import { Screen, ScreenHeader } from '@/components/screen';
 import { Card, EmptyState, IconBubble, ProgressBar, Segmented, Txt } from '@/components/ui';
 import { completeTask, getTasks } from '@/lib/api';
 import { formatShortDate } from '@/lib/date';
+import { posthog } from '@/lib/posthog';
 import { useStudent } from '@/lib/session';
 import type { Task } from '@/lib/types';
 import { categoryColor, categoryIcon, categoryLabel, taskGoal, taskGoalLabel, taskTopicLabel } from '@/lib/task-categories';
@@ -139,13 +140,19 @@ function TaskCard({
       // Dogru/yanlis yalnizca soru hedefli gorevlerde sorulur; konu ve odak gorevlerinde 0 gider.
       const updated = goal === 'questions' ? await completeTask(task.id, correct, wrong) : await completeTask(task.id, 0, 0);
       onCompleted(updated);
+      posthog?.capture('task_completed', {
+        task_category: task.category,
+        task_goal: goal,
+        target: task.target,
+        ...(goal === 'questions' ? { correct_count: correct, wrong_count: wrong } : {}),
+      });
       setCompleting(false);
     } catch {
       // Aglama hatasi karti bozmasin; kullanici tekrar deneyebilir.
     } finally {
       setBusy(false);
     }
-  }, [task.id, goal, correct, wrong, onCompleted]);
+  }, [task.id, task.category, task.target, goal, correct, wrong, onCompleted]);
 
   return (
     <PressScale onPress={onToggle} scaleTo={0.99}>

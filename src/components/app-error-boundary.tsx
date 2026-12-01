@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import { CrashScreen } from './crash-screen';
 
 import { logFatalError } from '@/lib/crash-reporter';
+import { posthog } from '@/lib/posthog';
 
 /**
  * Render sirasinda olusan hatalari yakalar. Onceden bu hatalar uygulamayi
@@ -13,7 +14,10 @@ import { logFatalError } from '@/lib/crash-reporter';
  * `useMemo` bilerek: ayni hata icin ikinci bir render kaydi cogaltmasin.
  */
 export function AppErrorBoundary({ error, retry }: ErrorBoundaryProps) {
-  const entry = useMemo(() => logFatalError('RENDER_ERROR', error), [error]);
+  const entry = useMemo(() => {
+    posthog?.captureException(error);
+    return logFatalError('RENDER_ERROR', error);
+  }, [error]);
 
   return (
     <CrashScreen

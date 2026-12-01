@@ -13,6 +13,7 @@ import { PressScale } from '@/components/button';
 import { FocusRing } from '@/components/focus-ring';
 import { Txt } from '@/components/ui';
 import { logFocusSession } from '@/lib/api';
+import { posthog, posthogLogs } from '@/lib/posthog';
 import { clockFormat } from '@/lib/date';
 import { useSession, useStudent } from '@/lib/session';
 import { useFocusTimer } from '@/lib/use-focus-timer';
@@ -45,6 +46,18 @@ export default function Focus() {
     async (info: { plannedSec: number; actualSec: number; startedAt: string }) => {
       try {
         const reward = await logFocusSession(info);
+        posthog?.capture('focus_session_completed', {
+          planned_seconds: info.plannedSec,
+          actual_seconds: info.actualSec,
+          completed_minutes: reward.minutes,
+          xp_earned: reward.xp,
+        });
+        posthogLogs.info('focus session recorded', {
+          planned_seconds: info.plannedSec,
+          actual_seconds: info.actualSec,
+          completed_minutes: reward.minutes,
+          xp_earned: reward.xp,
+        });
         setResult(reward);
         if (Platform.OS !== 'web') {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});

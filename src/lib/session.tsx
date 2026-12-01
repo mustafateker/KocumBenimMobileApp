@@ -9,6 +9,7 @@ import {
   setTokens as persistTokens,
 } from './api-client';
 import { getMe, login as apiLogin, logout as apiLogout, studentSignup } from './api';
+import { posthog, posthogLogs } from './posthog';
 import { registerForPushNotifications } from './push-notifications';
 import type { Student } from './types';
 
@@ -63,7 +64,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     // Sadece oturum acan/degisen kullanicida bir kez calissin diye id'ye bagli —
     // refresh() sonrasi ayni kullanici icin yeni obje referansi geldiginde tekrar tetiklenmemeli.
-    if (user) registerForPushNotifications();
+    if (!user) return;
+
+    posthog?.identify(String(user.id), {
+      $set: {
+        email: user.email,
+        name: user.name,
+        role: user.role,
+        grade: user.grade,
+      },
+    });
+    registerForPushNotifications();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
@@ -72,6 +83,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const { user: signedInUser, tokens } = await apiLogin(email.trim(), password, remember);
       await persistTokens(tokens, remember);
       setUser(signedInUser);
+      posthogLogs.info('authentication session established', { authentication_flow: 'sign_in' });
       return true;
     } catch (err) {
       if (err instanceof ApiError) return false;
@@ -84,6 +96,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const { user: newUser, tokens } = await studentSignup(email.trim().toLowerCase(), password);
       await persistTokens(tokens, true);
       setUser(newUser);
+      posthogLogs.info('authentication session established', { authentication_flow: 'sign_up' });
       return { ok: true };
     } catch (err) {
       if (err instanceof ApiError) {
@@ -96,6 +109,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     const refreshToken = getRefreshToken();
+    posthog?.capture('user_signed_out');
+    posthog?.reset();
     setUser(null);
     await clearTokens();
     if (refreshToken) {
