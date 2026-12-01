@@ -3,6 +3,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { Alert, AppState, Platform } from 'react-native';
 
 import { preloadInterstitialAd } from './ads';
+import { setAnalyticsSubscriptionStatus, trackEvent } from './analytics';
 import {
   getRevenueCatApiKey,
   identifyRevenueCatUser,
@@ -83,6 +84,7 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
         setSdkReady(isPurchasesConfigured());
         const hasPro = checkHasPro(customerInfo);
         setProState({ userId: currentUserId, active: hasPro });
+        setAnalyticsSubscriptionStatus(currentUserId, hasPro);
         if (!hasPro) {
           preloadInterstitialAd(false);
         }
@@ -194,20 +196,28 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
         }
       } catch {}
 
+      trackEvent('paywall_opened');
       const result = await RevenueCatUI.presentPaywall({ displayCloseButton: true });
       if (result === PAYWALL_RESULT.PURCHASED || result === PAYWALL_RESULT.RESTORED) {
         const info = await Purchases.getCustomerInfo();
         if (activeUserIdRef.current !== currentUserId) return false;
         const hasPro = checkHasPro(info);
         setProState({ userId: currentUserId, active: hasPro });
+        setAnalyticsSubscriptionStatus(currentUserId, hasPro);
+        trackEvent(result === PAYWALL_RESULT.PURCHASED ? 'paywall_purchased' : 'paywall_restored', {
+          is_pro: hasPro,
+        });
         return hasPro;
       }
 
       if (result === PAYWALL_RESULT.ERROR) {
+        trackEvent('paywall_error');
         Alert.alert(
           'Paketler Yüklenemedi',
           'Abonelik paketleri şu anda mağazadan alınamadı. Lütfen internet bağlantınızı kontrol edip tekrar deneyin.'
         );
+      } else {
+        trackEvent('paywall_dismissed');
       }
       return false;
     } catch {
@@ -229,6 +239,8 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
       if (activeUserIdRef.current !== currentUserId) return false;
       const hasPro = checkHasPro(info);
       setProState({ userId: currentUserId, active: hasPro });
+      setAnalyticsSubscriptionStatus(currentUserId, hasPro);
+      trackEvent('purchases_restored', { is_pro: hasPro });
       return hasPro;
     } catch (err) {
       throw err;

@@ -18,6 +18,7 @@ import {
   logout as apiLogout,
   studentSignup,
 } from './api';
+import { identifyAnalyticsUser, resetAnalyticsUser, trackEvent } from './analytics';
 import { CacheKeys, CacheTTL, clearAllAppCache, getCachedData, setCachedData } from './cache';
 import { useErrorDialog } from './error-dialog';
 import { registerForPushNotifications } from './push-notifications';
@@ -136,6 +137,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
+  useEffect(() => {
+    if (user) {
+      identifyAnalyticsUser(user, { authProvider });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, user?.grade, user?.onboardingCompletedAt, user?.teacherId, authProvider]);
+
   const signIn = useCallback(async (email: string, password: string, remember = true) => {
     const cleanEmail = email.trim().toLowerCase();
     const { user: signedInUser, tokens } = await apiLogin(cleanEmail, password, remember);
@@ -154,6 +162,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     await setCachedData(CacheKeys.USER_PROFILE, signedInUser, CacheTTL.HOUR_24);
     setAuthProvider('email');
     setUser(signedInUser);
+    identifyAnalyticsUser(signedInUser, { authProvider: 'email' });
+    trackEvent('auth_signed_in', { provider: 'email' });
   }, []);
 
   const signInWithGoogle = useCallback(async (idToken: string) => {
@@ -171,6 +181,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     await setCachedData(CacheKeys.USER_PROFILE, signedInUser, CacheTTL.HOUR_24);
     setAuthProvider('google');
     setUser(signedInUser);
+    identifyAnalyticsUser(signedInUser, { authProvider: 'google' });
+    trackEvent('auth_signed_in', { provider: 'google' });
   }, []);
 
   const signInWithApple = useCallback(async (input: AppleLoginInput) => {
@@ -188,6 +200,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     await setCachedData(CacheKeys.USER_PROFILE, signedInUser, CacheTTL.HOUR_24);
     setAuthProvider('apple');
     setUser(signedInUser);
+    identifyAnalyticsUser(signedInUser, { authProvider: 'apple' });
+    trackEvent('auth_signed_in', { provider: 'apple' });
   }, []);
 
   const signUp = useCallback(async (email: string, password: string) => {
@@ -197,10 +211,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     await setCachedData(CacheKeys.USER_PROFILE, newUser, CacheTTL.HOUR_24);
     setAuthProvider('email');
     setUser(newUser);
+    identifyAnalyticsUser(newUser, { authProvider: 'email' });
+    trackEvent('auth_signed_up', { provider: 'email' });
   }, []);
 
   const signOut = useCallback(async () => {
     const refreshToken = getRefreshToken();
+    trackEvent('auth_signed_out');
+    resetAnalyticsUser();
     clearDialog();
     await Promise.all([
       clearTokens(),

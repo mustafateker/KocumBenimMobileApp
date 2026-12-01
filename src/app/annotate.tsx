@@ -23,6 +23,7 @@ import { GhostButton, IconButton, NeonButton, PressScale } from '@/components/bu
 import { RewardChoiceModal } from '@/components/reward-choice-modal';
 import { Txt } from '@/components/ui';
 import { isRewardedAdReady, preloadRewardedAd, showRewardedAd } from '@/lib/ads';
+import { trackEvent } from '@/lib/analytics';
 import { createQuestion } from '@/lib/api';
 import { logHandledError } from '@/lib/crash-reporter';
 import { getSubjectNamesForGrade } from '@/lib/maarif-curriculum';
@@ -192,6 +193,11 @@ export default function Annotate() {
           strokes: { w: frame.w, h: frame.h, items },
           note: note.trim(),
           subject: selectedSubject,
+        });
+        trackEvent('question_submitted', {
+          subject: selectedSubject,
+          via_free_ad: viaFreeAd,
+          has_note: note.trim().length > 0,
         });
         if (viaFreeAd) {
           await recordFreeAdQuestionSent().catch(() => { });

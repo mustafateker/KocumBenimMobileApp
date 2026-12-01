@@ -6,10 +6,10 @@ import {
   PlusJakartaSans_800ExtraBold,
   useFonts,
 } from '@expo-google-fonts/plus-jakarta-sans';
-import { DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DefaultTheme, Stack, ThemeProvider, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { LogBox, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
@@ -18,6 +18,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AnimatedSplash } from '@/components/animated-splash';
 import { AppErrorBoundary } from '@/components/app-error-boundary';
 import { UpdatePrompt } from '@/components/update-prompt';
+import { trackScreen } from '@/lib/analytics';
 import { installCrashReporter } from '@/lib/crash-reporter';
 import { ErrorDialogProvider } from '@/lib/error-dialog';
 import { NotificationCenterProvider } from '@/lib/notification-center';
@@ -61,6 +62,14 @@ export default function RootLayout() {
 
   /** JS acilis katmani; kendi animasyonu bitince kendini kaldirir. */
   const [splashVisible, setSplashVisible] = useState(true);
+  const pathname = usePathname();
+  const lastTrackedPathRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!pathname || pathname === lastTrackedPathRef.current) return;
+    lastTrackedPathRef.current = pathname;
+    trackScreen(pathname);
+  }, [pathname]);
 
   const onReady = useCallback(() => {
     SplashScreen.hideAsync().catch(() => {});

@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Txt } from '@/components/ui';
 import { completeOnboarding } from '@/lib/api';
+import { trackEvent } from '@/lib/analytics';
 import {
   ALL_STEPS,
   CAREERS,
@@ -238,6 +239,7 @@ export default function Onboarding() {
         curriculumProgress: finalProgress,
       });
       setUser(updated);
+      trackEvent('onboarding_completed', { grade: updated.grade ?? null });
       router.replace('/student');
     } catch (err) {
       if (isMountedRef.current) {

@@ -12,6 +12,7 @@ import { AppDialog } from '@/components/app-dialog';
 import { PressScale } from '@/components/button';
 import { FocusRing } from '@/components/focus-ring';
 import { Txt } from '@/components/ui';
+import { trackEvent } from '@/lib/analytics';
 import { completeTask, logFocusSession } from '@/lib/api';
 import { ApiError } from '@/lib/api-client';
 import { clockFormat } from '@/lib/date';
@@ -72,6 +73,12 @@ export default function Focus() {
           await completeTask(parsedTaskId, 0, 0).catch(() => {});
         }
         setResult(reward);
+        trackEvent('focus_session_completed', {
+          planned_sec: info.plannedSec,
+          actual_sec: info.actualSec,
+          has_task: Boolean(parsedTaskId),
+          minutes: reward.minutes,
+        });
         if (Platform.OS !== 'web') {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         }

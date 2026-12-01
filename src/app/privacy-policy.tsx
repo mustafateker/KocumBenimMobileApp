@@ -80,7 +80,10 @@ const SECTIONS: LegalSection[] = [
       'gösterilir; uygulamalar arası reklam takibi (cross-app tracking) yapılmaz. Koçum Pro ' +
       'abonelik işlemleri Apple App Store veya Google Play üzerinden yürütülür ve abonelik durumu ' +
       'doğrulaması için RevenueCat altyapısı kullanılır; kredi kartı veya ödeme bilgileriniz ' +
-      'sunucularımızda saklanmaz. Bildirim göndermek için yalnızca cihazının push token\'ı tutulur.',
+      'sunucularımızda saklanmaz. Uygulama içi ekran kullanımı ve özellik etkileşimlerini ölçerek ' +
+      'deneyimi iyileştirmek amacıyla PostHog ürün analitiği kullanılır; bu analizde ad, e-posta gibi ' +
+      'doğrudan kimlik bilgileri paylaşılmaz, ekran kaydı alınmaz ve reklam/uygulamalar arası takip ' +
+      '(cross-app tracking) yapılmaz. Bildirim göndermek için yalnızca cihazının push token\'ı tutulur.',
   },
   {
     heading: '10. Politika Değişiklikleri',
