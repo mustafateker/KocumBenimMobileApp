@@ -9,6 +9,7 @@ import { Screen, ScreenHeader } from '@/components/screen';
 import { Card, IconBubble, SectionLabel, TextField, Txt } from '@/components/ui';
 import { changePassword, deleteAccount, getPreferences, patchMe, patchPreferences } from '@/lib/api';
 import { ApiError } from '@/lib/api-client';
+import { posthog } from '@/lib/posthog';
 import { useSession, useStudent } from '@/lib/session';
 import type { Preferences } from '@/lib/types';
 import { Accent, DetailAccent, Palette, Space } from '@/theme/tokens';
@@ -60,6 +61,7 @@ export default function Settings() {
     setPasswordError(null);
     try {
       await changePassword(currentPassword, newPassword);
+      posthog?.capture('password_changed');
       setChangingPassword(false);
       setCurrentPassword('');
       setNewPassword('');
@@ -95,6 +97,7 @@ export default function Settings() {
   const deleteNow = useCallback(async () => {
     setDeleteDialogOpen(false);
     await deleteAccount();
+    posthog?.capture('account_deleted');
     await signOut();
     router.replace('/login');
   }, [signOut, router]);

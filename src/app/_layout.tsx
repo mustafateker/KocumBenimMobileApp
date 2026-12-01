@@ -19,6 +19,7 @@ import { AnimatedSplash } from '@/components/animated-splash';
 import { AppErrorBoundary } from '@/components/app-error-boundary';
 import { installCrashReporter } from '@/lib/crash-reporter';
 import { NotificationCenterProvider } from '@/lib/notification-center';
+import { PostHogRoot } from '@/lib/posthog';
 import { SessionProvider } from '@/lib/session';
 import { Accent, Brand, Palette } from '@/theme/tokens';
 
@@ -74,9 +75,10 @@ export default function RootLayout() {
     <GestureHandlerRootView style={styles.root} onLayout={onReady}>
       <KeyboardProvider>
         <SafeAreaProvider>
-          <SessionProvider>
-            <NotificationCenterProvider>
-              <ThemeProvider value={NavTheme}>
+          <PostHogRoot>
+            <SessionProvider>
+              <NotificationCenterProvider>
+                <ThemeProvider value={NavTheme}>
                 <StatusBar style={splashVisible ? 'light' : 'dark'} />
                 <Stack
                   // Tek tek ekranlarda olusan render hatalari da uygulamayi
@@ -107,9 +109,10 @@ export default function RootLayout() {
                     options={{ presentation: 'fullScreenModal', animation: 'fade', gestureEnabled: false }}
                   />
                 </Stack>
-              </ThemeProvider>
-            </NotificationCenterProvider>
-          </SessionProvider>
+                </ThemeProvider>
+              </NotificationCenterProvider>
+            </SessionProvider>
+          </PostHogRoot>
         </SafeAreaProvider>
       </KeyboardProvider>
 
