@@ -4,6 +4,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import {
   FlatList,
+  Keyboard,
   Platform,
   ScrollView,
   StyleSheet,
@@ -19,7 +20,7 @@ import { RaccoonIcon } from '@/components/raccoon-icon';
 import { RewardChoiceModal } from '@/components/reward-choice-modal';
 import { ScreenBackground, ScreenHeader } from '@/components/screen';
 import { Card, Txt } from '@/components/ui';
-import { preloadRewardedAd, showRewardedAd } from '@/lib/ads';
+import { isRewardedAdReady, preloadRewardedAd, showRewardedAd } from '@/lib/ads';
 import { getAiCoachContext, sendAiCoachMessage } from '@/lib/api';
 import { markAiCoachUsed, triggerPlayReviewOnLeaveAiCoach } from '@/lib/play-review';
 import { useStudent } from '@/lib/session';
@@ -144,15 +145,27 @@ export default function AiCoachScreen() {
       const trimmed = (textToSend ?? input).trim();
       if (!trimmed || sending) return;
 
-      const effectivePro = isPro || overridePro;
+      let effectivePro = isPro || overridePro;
       const allowed = await canUseAi(effectivePro);
       if (!allowed) {
-        setPendingPrompt(trimmed);
-        setAdNotice(null);
-        void updateQuota();
-        preloadRewardedAd(false);
-        setQuotaDialogOpen(true);
-        return;
+        Keyboard.dismiss();
+        const status = await getAiQuotaStatus(false);
+        setRemainingAi(status.remaining);
+        setRemainingAdUnlocks(status.remainingAdUnlocks);
+
+        // Reklam hakki bittiyse veya reklam hazir degilse ara popup gostermeden direkt Paywall'a git
+        if (status.remainingAdUnlocks <= 0 || !isRewardedAdReady()) {
+          preloadRewardedAd(false);
+          const upgraded = await presentPaywall();
+          if (!upgraded) return;
+          setRemainingAi(Infinity);
+          effectivePro = true;
+        } else {
+          setPendingPrompt(trimmed);
+          setAdNotice(null);
+          setQuotaDialogOpen(true);
+          return;
+        }
       }
 
       if (Platform.OS !== 'web') {
@@ -161,9 +174,16 @@ export default function AiCoachScreen() {
 
       const consumed = await consumeAiQuota(effectivePro);
       if (!consumed.success) {
+        const status = await getAiQuotaStatus(false);
+        setRemainingAi(status.remaining);
+        setRemainingAdUnlocks(status.remainingAdUnlocks);
+        if (status.remainingAdUnlocks <= 0 || !isRewardedAdReady()) {
+          preloadRewardedAd(false);
+          await presentPaywall();
+          return;
+        }
         setPendingPrompt(trimmed);
         setAdNotice(null);
-        void updateQuota();
         setQuotaDialogOpen(true);
         return;
       }
@@ -219,9 +239,9 @@ export default function AiCoachScreen() {
                   sound: true,
                 },
                 trigger: null,
-              }).catch(() => {});
+              }).catch(() => { });
             })
-            .catch(() => {});
+            .catch(() => { });
         }
       } catch {
         const lower = trimmed.toLowerCase();
@@ -283,7 +303,7 @@ export default function AiCoachScreen() {
       student.name,
       student.nickname,
       isPro,
-      updateQuota,
+      presentPaywall,
     ]
   );
 
@@ -291,6 +311,12 @@ export default function AiCoachScreen() {
     if (adLoading) return;
     setAdLoading(true);
     setAdNotice(null);
+    Keyboard.dismiss();
+    // iOS'ta acik <Modal> uzerine GADRewardedAd sunumu UIKit tarafindan engellenebilir
+    if (Platform.OS === 'ios') {
+      setQuotaDialogOpen(false);
+      await new Promise((r) => setTimeout(r, 300));
+    }
     const res = await showRewardedAd(isPro);
     setAdLoading(false);
 
@@ -309,13 +335,28 @@ export default function AiCoachScreen() {
 
     if (res.reason === 'dismissed') {
       setAdNotice('Ödül kazanmak için video reklamı sonuna kadar izlemen gerekiyor.');
-    } else {
-      setAdNotice("Şu an reklam yüklenemedi. Birkaç saniye sonra tekrar dene veya Koçum Pro'ya geç.");
+      setQuotaDialogOpen(true);
+      return;
     }
-  }, [adLoading, isPro, pendingPrompt, handleSend]);
+
+    // Reklam acilamadiysa hatali popup gostermek yerine direkt Pro ekranina yonlendir
+    setQuotaDialogOpen(false);
+    const upgraded = await presentPaywall();
+    if (upgraded) {
+      setRemainingAi(Infinity);
+      const queued = pendingPrompt;
+      setPendingPrompt(null);
+      if (queued) {
+        void handleSend(queued, true);
+      }
+    }
+  }, [adLoading, isPro, pendingPrompt, handleSend, presentPaywall]);
 
   const handleUpgradeFromQuotaModal = useCallback(async () => {
     setQuotaDialogOpen(false);
+    if (Platform.OS === 'ios') {
+      await new Promise((r) => setTimeout(r, 300));
+    }
     const upgraded = await presentPaywall();
     if (upgraded) {
       setRemainingAi(Infinity);
@@ -354,9 +395,8 @@ export default function AiCoachScreen() {
             <PressScale
               onPress={() => {
                 if (isPro) return;
-                if (remainingAi <= 0 && remainingAdUnlocks > 0) {
+                if (remainingAi <= 0 && remainingAdUnlocks > 0 && isRewardedAdReady()) {
                   setAdNotice(null);
-                  preloadRewardedAd(false);
                   setQuotaDialogOpen(true);
                 } else {
                   void presentPaywall();
@@ -366,7 +406,7 @@ export default function AiCoachScreen() {
             >
               <View style={isPro ? styles.quotaProBadge : styles.quotaFreeBadge}>
                 <Ionicons
-                  name={isPro ? 'sparkles' : remainingAi > 0 ? 'hourglass-outline' : 'play-circle-outline'}
+                  name={isPro ? 'sparkles' : remainingAi > 0 ? 'hourglass-outline' : 'diamond-outline'}
                   size={12}
                   color={isPro ? Accent : Palette.gold}
                 />
@@ -375,9 +415,7 @@ export default function AiCoachScreen() {
                     ? 'Koçum Pro · Sınırsız AI'
                     : remainingAi > 0
                       ? `Kalan AI Mesaj: ${remainingAi} · Pro ile Sınırsız`
-                      : remainingAdUnlocks > 0
-                        ? `Hak Bitti · Reklam İzle (+${REWARDED_AD_AI_BONUS}) veya Pro`
-                        : 'Günlük AI Limiti Doldu (Yükselt)'}
+                      : 'Günlük AI Limiti Doldu (Yükselt)'}
                 </Txt>
               </View>
             </PressScale>
@@ -503,11 +541,7 @@ export default function AiCoachScreen() {
         visible={quotaDialogOpen}
         icon="sparkles"
         title="AI Mesaj Hakkın Bitti"
-        message={
-          remainingAdUnlocks > 0
-            ? `Kısa bir video reklam izleyerek anında +${REWARDED_AD_AI_BONUS} AI mesaj hakkı kazanabilir (bugün kalan reklam hakkın: ${remainingAdUnlocks}/${MAX_DAILY_AI_REWARDED_ADS}) veya Koçum Pro ile sınırsız sohbet edebilirsin.`
-            : "Bugünkü tüm ücretsiz ve reklamlı AI mesaj haklarını kullandın. Sınırsız Koçum AI sohbeti ve rehberliği için Koçum Pro'ya geçebilirsin."
-        }
+        message={`Kısa bir video reklam izleyerek anında +${REWARDED_AD_AI_BONUS} AI mesaj hakkı kazanabilir (bugün kalan reklam hakkın: ${remainingAdUnlocks}/${MAX_DAILY_AI_REWARDED_ADS}) veya Koçum Pro ile sınırsız sohbet edebilirsin.`}
         adLabel={`Reklam İzle (+${REWARDED_AD_AI_BONUS} Mesaj)`}
         proLabel="Koçum Pro'ya Geç (Sınırsız)"
         canWatchAd={remainingAdUnlocks > 0}

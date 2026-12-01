@@ -12,7 +12,7 @@ import { CanvasView } from '@/components/canvas-view';
 import { MenuButton, NotificationBell } from '@/components/header-actions';
 import { ScreenBackground } from '@/components/screen';
 import { Card, EmptyState, IconBubble, Pill, Txt } from '@/components/ui';
-import { showInterstitialIfEligible } from '@/lib/ads';
+import { preloadRewardedAd, showInterstitialIfEligible } from '@/lib/ads';
 import { generateQuestionHint, getCachedQuestionHint } from '@/lib/ai-question-hint';
 import { getQuestions, resolveQuestion } from '@/lib/api';
 import { apiMediaUrl } from '@/lib/api-client';
@@ -44,6 +44,7 @@ export default function Questions() {
   const [mode, setMode] = useState<'camera' | 'list'>(initialMode === 'list' ? 'list' : 'camera');
 
   useEffect(() => {
+    preloadRewardedAd(isPro);
     if (mode === 'list') {
       showInterstitialIfEligible('questions_open', isPro).catch(() => {});
     }

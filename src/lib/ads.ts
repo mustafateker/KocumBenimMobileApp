@@ -24,10 +24,31 @@ let isRewardedLoading = false;
 let isRewardedShowing = false;
 let unsubRewardedLoaded: (() => void) | null = null;
 let unsubRewardedError: (() => void) | null = null;
+const rewardedReadyListeners = new Set<(ready: boolean) => void>();
+
+function notifyRewardedReady(ready: boolean): void {
+  rewardedReadyListeners.forEach((fn) => {
+    try {
+      fn(ready);
+    } catch {}
+  });
+}
+
+export function isRewardedAdReady(): boolean {
+  return isRewardedLoaded && Boolean(rewardedAdInstance);
+}
+
+export function subscribeRewardedAdReady(listener: (ready: boolean) => void): () => void {
+  rewardedReadyListeners.add(listener);
+  return () => {
+    rewardedReadyListeners.delete(listener);
+  };
+}
 
 export type RewardedAdResult = {
   rewarded: boolean;
   reason?: 'pro' | 'not_configured' | 'unavailable' | 'dismissed' | 'error';
+  errorCode?: string;
 };
 
 async function initMobileAdsSdk(): Promise<void> {
@@ -41,7 +62,7 @@ async function initMobileAdsSdk(): Promise<void> {
           maxAdContentRating: MaxAdContentRating.PG,
           tagForUnderAgeOfConsent: true,
         })
-        .catch(() => {});
+        .catch(() => { });
     }
     await mobileAds().initialize();
   } catch {
@@ -148,6 +169,7 @@ export function getRewardedAdUnitId(): string {
 }
 
 function cleanupRewardedAd(): void {
+  const wasLoaded = isRewardedLoaded;
   unsubRewardedLoaded?.();
   unsubRewardedError?.();
   unsubRewardedLoaded = null;
@@ -155,6 +177,9 @@ function cleanupRewardedAd(): void {
   rewardedAdInstance = null;
   isRewardedLoaded = false;
   isRewardedLoading = false;
+  if (wasLoaded) {
+    notifyRewardedReady(false);
+  }
 }
 
 export function preloadRewardedAd(isPro = false): void {
@@ -180,6 +205,7 @@ export function preloadRewardedAd(isPro = false): void {
         unsubRewardedLoaded = ad.addAdEventListener(RewardedAdEventType.LOADED, () => {
           isRewardedLoaded = true;
           isRewardedLoading = false;
+          notifyRewardedReady(true);
         });
 
         unsubRewardedError = ad.addAdEventListener(AdEventType.ERROR, () => {
@@ -191,7 +217,7 @@ export function preloadRewardedAd(isPro = false): void {
         cleanupRewardedAd();
       }
     })
-    .catch(() => {});
+    .catch(() => { });
 }
 
 /**
@@ -230,7 +256,7 @@ export async function showRewardedAd(isPro = false): Promise<RewardedAdResult> {
         unsubEarned?.();
         unsubClosed?.();
         unsubErrorLocal?.();
-      } catch {}
+      } catch { }
       unsubLoadedLocal = null;
       unsubEarned = null;
       unsubClosed = null;
@@ -245,7 +271,7 @@ export async function showRewardedAd(isPro = false): Promise<RewardedAdResult> {
       cleanupRewardedAd();
       setTimeout(() => {
         preloadRewardedAd(false);
-      }, 3000);
+      }, 1000);
       resolve(result);
     };
 
@@ -264,13 +290,55 @@ export async function showRewardedAd(isPro = false): Promise<RewardedAdResult> {
           });
         });
 
-        unsubErrorLocal = ad.addAdEventListener(AdEventType.ERROR, () => {
-          finish({ rewarded: false, reason: 'unavailable' });
+        unsubErrorLocal = ad.addAdEventListener(AdEventType.ERROR, (err: any) => {
+          const code = err?.code ? String(err.code) : undefined;
+          finish({ rewarded: false, reason: 'unavailable', errorCode: code });
         });
 
-        ad.show().catch(() => {
-          finish({ rewarded: false, reason: 'error' });
+        ad.show().catch((err: any) => {
+          const code = err?.code ? String(err.code) : 'show-failed';
+          finish({ rewarded: false, reason: 'error', errorCode: code });
         });
+      };
+
+      const loadFreshAndShow = (attempt: number) => {
+        cleanupLocal();
+        cleanupRewardedAd();
+        const freshAd = RewardedAd.createForAdRequest(unitId, {
+          requestNonPersonalizedAdsOnly: true,
+        });
+        rewardedAdInstance = freshAd;
+
+        loadTimeoutId = setTimeout(() => {
+          finish({ rewarded: false, reason: 'unavailable', errorCode: 'timeout' });
+        }, 12000);
+
+        unsubLoadedLocal = freshAd.addAdEventListener(RewardedAdEventType.LOADED, () => {
+          if (loadTimeoutId) {
+            clearTimeout(loadTimeoutId);
+            loadTimeoutId = null;
+          }
+          unsubLoadedLocal?.();
+          unsubLoadedLocal = null;
+          unsubErrorLocal?.();
+          unsubErrorLocal = null;
+          attachAndShow(freshAd);
+        });
+
+        unsubErrorLocal = freshAd.addAdEventListener(AdEventType.ERROR, (err: any) => {
+          const code = err?.code ? String(err.code) : 'load-error';
+          if (attempt < 1) {
+            cleanupLocal();
+            cleanupRewardedAd();
+            loadTimeoutId = setTimeout(() => {
+              if (!settled) loadFreshAndShow(attempt + 1);
+            }, 1200);
+            return;
+          }
+          finish({ rewarded: false, reason: 'unavailable', errorCode: code });
+        });
+
+        freshAd.load();
       };
 
       if (rewardedAdInstance && isRewardedLoaded) {
@@ -281,40 +349,46 @@ export async function showRewardedAd(isPro = false): Promise<RewardedAdResult> {
         unsubRewardedError = null;
         isRewardedLoaded = false;
         isRewardedLoading = false;
+        notifyRewardedReady(false);
         attachAndShow(readyAd);
         return;
       }
 
-      // Henuz onyuklenmemisse taze bir RewardedAd olustur ve 10 sn icinde yukle
-      cleanupRewardedAd();
-      const freshAd = RewardedAd.createForAdRequest(unitId, {
-        requestNonPersonalizedAdsOnly: true,
-      });
-      rewardedAdInstance = freshAd;
+      // Halihazirda yuklenmekte olan bir RewardedAd varsa iptal etme, onun bitmesini bekle
+      if (rewardedAdInstance && isRewardedLoading) {
+        const inflightAd = rewardedAdInstance;
+        unsubRewardedLoaded?.();
+        unsubRewardedError?.();
+        unsubRewardedLoaded = null;
+        unsubRewardedError = null;
+        isRewardedLoading = false;
 
-      loadTimeoutId = setTimeout(() => {
-        finish({ rewarded: false, reason: 'unavailable' });
-      }, 10000);
+        loadTimeoutId = setTimeout(() => {
+          finish({ rewarded: false, reason: 'unavailable', errorCode: 'timeout' });
+        }, 12000);
 
-      unsubLoadedLocal = freshAd.addAdEventListener(RewardedAdEventType.LOADED, () => {
-        if (loadTimeoutId) {
-          clearTimeout(loadTimeoutId);
-          loadTimeoutId = null;
-        }
-        unsubLoadedLocal?.();
-        unsubLoadedLocal = null;
-        unsubErrorLocal?.();
-        unsubErrorLocal = null;
-        attachAndShow(freshAd);
-      });
+        unsubLoadedLocal = inflightAd.addAdEventListener(RewardedAdEventType.LOADED, () => {
+          if (loadTimeoutId) {
+            clearTimeout(loadTimeoutId);
+            loadTimeoutId = null;
+          }
+          unsubLoadedLocal?.();
+          unsubLoadedLocal = null;
+          unsubErrorLocal?.();
+          unsubErrorLocal = null;
+          attachAndShow(inflightAd);
+        });
 
-      unsubErrorLocal = freshAd.addAdEventListener(AdEventType.ERROR, () => {
-        finish({ rewarded: false, reason: 'unavailable' });
-      });
+        unsubErrorLocal = inflightAd.addAdEventListener(AdEventType.ERROR, () => {
+          loadFreshAndShow(1);
+        });
+        return;
+      }
 
-      freshAd.load();
-    } catch {
-      finish({ rewarded: false, reason: 'error' });
+      loadFreshAndShow(0);
+    } catch (err: any) {
+      const code = err?.code ? String(err.code) : 'exception';
+      finish({ rewarded: false, reason: 'error', errorCode: code });
     }
   });
 }
@@ -376,7 +450,7 @@ export function preloadInterstitialAd(isPro = false): void {
           isLoaded = false;
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, 2000);
 }
 
@@ -398,7 +472,7 @@ export async function resetAdCooldownForTesting(): Promise<void> {
   lastShownAtMemory = 0;
   try {
     await AsyncStorage.removeItem(STORAGE_KEY_LAST_SHOWN);
-  } catch {}
+  } catch { }
 }
 
 /**

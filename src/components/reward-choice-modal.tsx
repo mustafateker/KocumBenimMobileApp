@@ -49,7 +49,7 @@ export function RewardChoiceModal({
     <Modal
       visible={visible}
       transparent
-      animationType="fade"
+      animationType="none"
       statusBarTranslucent
       onRequestClose={handleDismiss}
     >

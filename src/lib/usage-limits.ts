@@ -11,7 +11,7 @@ export const FREE_DAILY_AI_LIMIT = 3;
 /** Her 1 odullu video reklam izlendiginde acilan ek AI mesaj hakki (+3 mesaj -> TR eCPM'de ~3x-4x kar marji). */
 export const REWARDED_AD_AI_BONUS = 3;
 /** Ucretsiz kullanicinin gunde en fazla kac kez reklam izleyerek ek AI hakki acabilecegi. */
-export const MAX_DAILY_AI_REWARDED_ADS = 5;
+export const MAX_DAILY_AI_REWARDED_ADS = 2;
 
 /** Pro kullanicilar icin aylik reklamsiz soru hakki. */
 export const PRO_MONTHLY_QUESTION_LIMIT = 60;

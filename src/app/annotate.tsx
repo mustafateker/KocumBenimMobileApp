@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
+import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
   Modal,
   PanResponder,
+  Platform,
   ScrollView,
   StyleSheet,
   TextInput,
@@ -14,14 +15,14 @@ import {
   type GestureResponderEvent,
 } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
-import Svg, { Path, Text as SvgText } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path, Text as SvgText } from 'react-native-svg';
 
 import { AppDialog } from '@/components/app-dialog';
 import { GhostButton, IconButton, NeonButton, PressScale } from '@/components/button';
 import { RewardChoiceModal } from '@/components/reward-choice-modal';
 import { Txt } from '@/components/ui';
-import { preloadRewardedAd, showRewardedAd } from '@/lib/ads';
+import { isRewardedAdReady, preloadRewardedAd, showRewardedAd } from '@/lib/ads';
 import { createQuestion } from '@/lib/api';
 import { logHandledError } from '@/lib/crash-reporter';
 import { getSubjectNamesForGrade } from '@/lib/maarif-curriculum';
@@ -193,9 +194,9 @@ export default function Annotate() {
           subject: selectedSubject,
         });
         if (viaFreeAd) {
-          await recordFreeAdQuestionSent().catch(() => {});
+          await recordFreeAdQuestionSent().catch(() => { });
         } else {
-          await recordQuestionSent().catch(() => {});
+          await recordQuestionSent().catch(() => { });
         }
         await refresh();
         // Sunucuda duruyor; yerel kopyayi tutmaya gerek yok.
@@ -227,8 +228,26 @@ export default function Annotate() {
     if (!isPro) {
       const status = await getFreeAdQuestionStatus();
       setFreeAdRemaining(status.remaining);
+
+      // Gunluk 2 reklamli soru hakki bittiyse veya reklam hazir degilse
+      // ara popup gostermeden direkt Paywall (Pro) ekranina yonlendir
+      if (!status.canSendWithAd || !isRewardedAdReady()) {
+        preloadRewardedAd(false);
+        const upgraded = await presentPaywall();
+        if (!upgraded) return;
+        const proCheck = await canAskQuestion(true);
+        if (!proCheck.allowed) {
+          setUploadError({
+            message: 'Aylık soru gönderme limitinizi doldurdunuz (60/60). Yeni fatura döneminde limitiniz yenilenecektir.',
+            code: 'QUESTION_QUOTA_EXCEEDED',
+          });
+          return;
+        }
+        await submitQuestion(false);
+        return;
+      }
+
       setAdNotice(null);
-      preloadRewardedAd(false);
       setChoiceModalOpen(true);
       return;
     }
@@ -243,19 +262,27 @@ export default function Annotate() {
     }
 
     await submitQuestion(false);
-  }, [saving, uri, isPro, submitQuestion]);
+  }, [saving, uri, isPro, presentPaywall, submitQuestion]);
 
   const handleWatchAdAndSend = useCallback(async () => {
     if (adLoading || saving) return;
     const status = await getFreeAdQuestionStatus();
     setFreeAdRemaining(status.remaining);
     if (!status.canSendWithAd) {
-      setAdNotice('Bugünkü 2 reklamlı soru gönderme hakkını doldurdun.');
+      setChoiceModalOpen(false);
+      if (Platform.OS === 'ios') {
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      await presentPaywall();
       return;
     }
 
     setAdLoading(true);
     setAdNotice(null);
+    if (Platform.OS === 'ios') {
+      setChoiceModalOpen(false);
+      await new Promise((r) => setTimeout(r, 300));
+    }
     const res = await showRewardedAd(false);
     setAdLoading(false);
 
@@ -267,14 +294,26 @@ export default function Annotate() {
 
     if (res.reason === 'dismissed') {
       setAdNotice('Sorunu gönderebilmek için video reklamı sonuna kadar izlemen gerekiyor.');
-    } else {
-      setAdNotice("Şu an reklam yüklenemedi. Birkaç saniye sonra tekrar dene veya Koçum Pro'ya geç.");
+      setChoiceModalOpen(true);
+      return;
     }
-  }, [adLoading, saving, submitQuestion]);
+
+    // Reklam acilamadiysa hatali popup gostermek yerine direkt Pro ekranina yonlendir
+    setChoiceModalOpen(false);
+    const upgraded = await presentPaywall();
+    if (!upgraded) return;
+    const proCheck = await canAskQuestion(true);
+    if (proCheck.allowed) {
+      await submitQuestion(false);
+    }
+  }, [adLoading, saving, presentPaywall, submitQuestion]);
 
   const handleUpgradeAndSend = useCallback(async () => {
     if (adLoading || saving) return;
     setChoiceModalOpen(false);
+    if (Platform.OS === 'ios') {
+      await new Promise((r) => setTimeout(r, 300));
+    }
     const upgraded = await presentPaywall();
     if (!upgraded) return;
 
@@ -473,11 +512,7 @@ export default function Annotate() {
         visible={choiceModalOpen}
         icon="help-circle-outline"
         title="Sorunu Göndermeye Hazırsın"
-        message={
-          freeAdRemaining > 0
-            ? `Kısa bir video reklam izleyerek bu sorunu hemen gönderebilir (bugün kalan hakkın: ${freeAdRemaining}/${FREE_DAILY_AD_QUESTION_LIMIT}) ya da Koçum Pro'ya geçerek reklamsız ayda 60 soru sorabilirsin.`
-            : "Bugünkü 2 reklamlı soru gönderme hakkını kullandın. Reklamsız ayda 60 soru hakkı için Koçum Pro'ya geçebilir veya yarın tekrar deneyebilirsin."
-        }
+        message={`Kısa bir video reklam izleyerek bu sorunu hemen gönderebilir (bugün kalan hakkın: ${freeAdRemaining}/${FREE_DAILY_AD_QUESTION_LIMIT}) ya da Koçum Pro'ya geçerek reklamsız ayda 60 soru sorabilirsin.`}
         adLabel={`Reklam İzle ve Gönder (${freeAdRemaining}/${FREE_DAILY_AD_QUESTION_LIMIT})`}
         proLabel="Koçum Pro'ya Geç (Reklamsız)"
         canWatchAd={freeAdRemaining > 0}
