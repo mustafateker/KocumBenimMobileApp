@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import type { ComponentProps, ReactNode } from 'react';
 import { useEffect } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
@@ -11,7 +12,9 @@ import { Txt } from './ui';
 
 export type TabMeta = {
   label: string;
-  icon: React.ComponentProps<typeof Ionicons>['name'];
+  icon: ComponentProps<typeof Ionicons>['name'];
+  featured?: boolean;
+  customIcon?: (focused: boolean) => ReactNode;
 };
 
 /**
@@ -38,11 +41,16 @@ export function TabBar({
   tabs,
 }: TabBarState & { tabs: Record<string, TabMeta> }) {
   const insets = useSafeAreaInsets();
+  const orderedOrder = Object.keys(tabs);
+  const orderedRoutes = [...state.routes].sort(
+    (a, b) => orderedOrder.indexOf(a.name) - orderedOrder.indexOf(b.name)
+  );
+  const activeRouteKey = state.routes[state.index]?.key;
 
   return (
-    <View style={[styles.wrap, { paddingBottom: Math.max(insets.bottom, Space.md) }]}>
+    <View style={[styles.wrap, { paddingBottom: Math.max(insets.bottom > 0 ? insets.bottom - 4 : 8, 8) }]}>
       <View style={styles.bar}>
-        {state.routes.map((route, index) => {
+        {orderedRoutes.map((route) => {
           const meta = tabs[route.name];
           if (!meta) return null;
 
@@ -50,7 +58,7 @@ export function TabBar({
             <TabButton
               key={route.key}
               meta={meta}
-              focused={state.index === index}
+              focused={route.key === activeRouteKey}
               onPress={() => {
                 if (Platform.OS !== 'web') {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -88,17 +96,30 @@ function TabButton({
   }, [focused, lift]);
 
   const iconStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -lift.value * 3 }, { scale: 1 + lift.value * 0.12 }],
+    transform: [
+      { translateY: meta.featured ? -1 - lift.value * 2 : -lift.value * 2 },
+      { scale: 1 + lift.value * 0.08 },
+    ],
   }));
 
   return (
     <Pressable onPress={onPress} style={styles.tab} hitSlop={6}>
-      <Animated.View style={[styles.iconSlot, iconStyle, focused && { backgroundColor: DetailAccent }]}>
-        <Ionicons
-          name={focused ? meta.icon : (`${meta.icon}-outline` as TabMeta['icon'])}
-          size={21}
-          color={focused ? Accent : Palette.textFaint}
-        />
+      <Animated.View
+        style={[
+          meta.featured ? styles.featuredIconSlot : styles.iconSlot,
+          iconStyle,
+          focused && !meta.featured && { backgroundColor: DetailAccent },
+        ]}
+      >
+        {meta.customIcon ? (
+          meta.customIcon(focused)
+        ) : (
+          <Ionicons
+            name={focused ? meta.icon : (`${meta.icon}-outline` as TabMeta['icon'])}
+            size={meta.featured ? 32 : 21}
+            color={focused ? Accent : Palette.textFaint}
+          />
+        )}
       </Animated.View>
       <Txt variant="tiny" color={focused ? Accent : Palette.textFaint}>
         {meta.label}
@@ -117,27 +138,34 @@ const styles = StyleSheet.create({
     borderTopWidth: Border.thin,
     borderTopColor: Palette.border,
     paddingHorizontal: Space.md,
-    paddingTop: Space.sm,
+    paddingTop: 5,
   },
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: Palette.surface,
-    paddingVertical: Space.xs,
+    paddingVertical: 3,
     paddingHorizontal: Space.xs,
   },
   tab: {
     flex: 1,
     alignItems: 'center',
-    gap: 3,
+    gap: 2,
     paddingVertical: 2,
   },
   iconSlot: {
-    width: 40,
-    height: 32,
-    borderRadius: Radius.md,
+    width: 38,
+    height: 27,
+    borderRadius: Radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  featuredIconSlot: {
+    width: 42,
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'transparent',
   },
 });

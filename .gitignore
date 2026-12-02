@@ -11,6 +11,7 @@ web-build/
 expo-env.d.ts
 
 # Native
+.release-secrets/
 .kotlin/
 *.orig.*
 *.jks
@@ -28,6 +29,9 @@ expo-env.d.ts
 npm-debug.*
 yarn-debug.*
 yarn-error.*
+
+# Play service account (CI writes it at build time)
+play-service-account.json
 
 # macOS
 .DS_Store
@@ -64,6 +68,29 @@ service-account*.json
 # local scratch directory
 /example/
 
-# generated native folders
-/ios
-/android
+# Native build artifacts
+build/
+/build/
+ios/Pods/
+ios/build/
+ios/*.xcworkspace/xcuserdata/
+ios/*.xcodeproj/xcuserdata/
+ios/*.xcodeproj/project.xcworkspace/xcuserdata/
+android/.gradle/
+android/app/build/
+android/build/
+android/.cxx/
+modules/**/build/
+
+# Store build artifacts
+/builds/
+*.aab
+*.apk
+*.ipa
+*.xcarchive
+*.dSYM/
+fastlane/report.xml
+
+designes/
+# Local release secrets
+.env.release

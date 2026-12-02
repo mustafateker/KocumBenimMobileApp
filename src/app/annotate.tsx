@@ -1,30 +1,44 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
+import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
   Modal,
   PanResponder,
+  Platform,
+  ScrollView,
   StyleSheet,
   TextInput,
   View,
   type GestureResponderEvent,
 } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
-import Svg, { Path, Text as SvgText } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path, Text as SvgText } from 'react-native-svg';
 
 import { AppDialog } from '@/components/app-dialog';
 import { GhostButton, IconButton, NeonButton, PressScale } from '@/components/button';
+import { RewardChoiceModal } from '@/components/reward-choice-modal';
 import { Txt } from '@/components/ui';
+import { isRewardedAdReady, preloadRewardedAd, showRewardedAd } from '@/lib/ads';
+import { trackEvent } from '@/lib/analytics';
 import { createQuestion } from '@/lib/api';
 import { logHandledError } from '@/lib/crash-reporter';
+import { getSubjectNamesForGrade } from '@/lib/maarif-curriculum';
 import { discardPhoto, localImageUri } from '@/lib/photo-store';
 import { useSession, useStudent } from '@/lib/session';
+import { useSubscription } from '@/lib/subscription';
 import type { CanvasItem } from '@/lib/types';
-import { Accent, Border, DetailAccent, OnColor, Palette, Radius, Space, pillRadius } from '@/theme/tokens';
+import {
+  FREE_DAILY_AD_QUESTION_LIMIT,
+  canAskQuestion,
+  getFreeAdQuestionStatus,
+  recordFreeAdQuestionSent,
+  recordQuestionSent,
+} from '@/lib/usage-limits';
+import { Accent, Border, DetailAccent, Font, OnColor, Palette, Radius, Space, pillRadius } from '@/theme/tokens';
 
 /** Kalem paleti — fotograf uzerinde okunakli kalsin diye doygun renkler. */
 const PENS = ['#FF3B5C', '#2B7FFF', '#12C46A', '#FFB020', '#111827'];
@@ -33,11 +47,17 @@ type Tool = 'pen' | 'highlight' | 'text';
 
 export default function Annotate() {
   const router = useRouter();
-  useStudent();
+  const student = useStudent();
   const { refresh } = useSession();
+  const { isPro, presentPaywall } = useSubscription();
   const insets = useSafeAreaInsets();
 
   const { uri = '' } = useLocalSearchParams<{ uri?: string }>();
+  const subjects = useMemo(() => {
+    const list = getSubjectNamesForGrade(student?.grade);
+    return list && list.length > 0 ? list : ['Matematik', 'Türkçe', 'Fen Bilimleri', 'Sosyal Bilgiler', 'İngilizce'];
+  }, [student?.grade]);
+  const [selectedSubject, setSelectedSubject] = useState(() => subjects[0] || 'Matematik');
 
   const [tool, setTool] = useState<Tool>('pen');
   const [color, setColor] = useState(PENS[0]);
@@ -49,6 +69,16 @@ export default function Annotate() {
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [uploadError, setUploadError] = useState<{ message: string; code: string } | null>(null);
+  const [choiceModalOpen, setChoiceModalOpen] = useState(false);
+  const [freeAdRemaining, setFreeAdRemaining] = useState<number>(FREE_DAILY_AD_QUESTION_LIMIT);
+  const [adLoading, setAdLoading] = useState(false);
+  const [adNotice, setAdNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isPro) return;
+    preloadRewardedAd(false);
+    void getFreeAdQuestionStatus().then((s) => setFreeAdRemaining(s.remaining));
+  }, [isPro]);
 
   /** Metin araci: dokunulan noktaya not birakma penceresi. */
   const [textDraft, setTextDraft] = useState<{ x: number; y: number; value: string } | null>(null);
@@ -153,42 +183,162 @@ export default function Annotate() {
   const undo = useCallback(() => setItems((prev) => prev.slice(0, -1)), []);
   const clear = useCallback(() => setItems([]), []);
 
+  const submitQuestion = useCallback(
+    async (viaFreeAd: boolean) => {
+      if (saving || !uri) return;
+      setSaving(true);
+      try {
+        await createQuestion({
+          imageUri: uri,
+          strokes: { w: frame.w, h: frame.h, items },
+          note: note.trim(),
+          subject: selectedSubject,
+        });
+        trackEvent('question_submitted', {
+          subject: selectedSubject,
+          via_free_ad: viaFreeAd,
+          has_note: note.trim().length > 0,
+        });
+        if (viaFreeAd) {
+          await recordFreeAdQuestionSent().catch(() => { });
+        } else {
+          await recordQuestionSent().catch(() => { });
+        }
+        await refresh();
+        // Sunucuda duruyor; yerel kopyayi tutmaya gerek yok.
+        discardPhoto(uri);
+        // Gonderdikten sonra kamera yerine listeye dus: ogrenci sorusunun
+        // gittigini gorsun.
+        router.replace({ pathname: '/student/questions', params: { mode: 'list' } });
+        // `saving` bilerek sifirlanmiyor ve bu satirdan sonra state'e
+        // dokunulmuyor: `router.replace` bu tam ekran modali sokmeye baslarken
+        // ayni karede setState yapmak Fabric'i
+        // "addViewAt: the specified child already has a parent" mount hatasina
+        // (kirmizi ekran) dusuruyordu. Ekran zaten kapandigi icin bayragi
+        // sifirlamaya gerek de yok.
+      } catch (err) {
+        // Mesaji ekrana bir metin satiri olarak basmiyoruz: alt panele sonradan
+        // gorunur bir yazi eklemek ayni mount hatasini tetikliyor.
+        const entry = logHandledError('QUESTION_UPLOAD', err);
+        setUploadError({ message: entry.message, code: entry.code });
+        setSaving(false);
+      }
+    },
+    [saving, uri, frame.w, frame.h, items, note, selectedSubject, refresh, router]
+  );
+
   const send = useCallback(async () => {
     if (saving || !uri) return;
-    setSaving(true);
-    try {
-      await createQuestion({
-        imageUri: uri,
-        strokes: { w: frame.w, h: frame.h, items },
-        note: note.trim(),
-      });
-      await refresh();
-      // Sunucuda duruyor; yerel kopyayi tutmaya gerek yok.
-      discardPhoto(uri);
-      // Gonderdikten sonra kamera yerine listeye dus: ogrenci sorusunun
-      // gittigini gorsun.
-      router.replace({ pathname: '/student/questions', params: { mode: 'list' } });
-      // `saving` bilerek sifirlanmiyor ve bu satirdan sonra state'e
-      // dokunulmuyor: `router.replace` bu tam ekran modali sokmeye baslarken
-      // ayni karede setState yapmak Fabric'i
-      // "addViewAt: the specified child already has a parent" mount hatasina
-      // (kirmizi ekran) dusuruyordu. Ekran zaten kapandigi icin bayragi
-      // sifirlamaya gerek de yok.
-    } catch (err) {
-      // Eskiden yakalanmayan bu hata sessiz bir cokmeye donusuyordu.
-      // Mesaji ekrana bir metin satiri olarak basmiyoruz: alt panele sonradan
-      // gorunur bir yazi eklemek ayni mount hatasini tetikliyor.
-      const entry = logHandledError('QUESTION_UPLOAD', err);
-      setUploadError({ message: entry.message, code: entry.code });
-      setSaving(false);
+    Keyboard.dismiss();
+
+    if (!isPro) {
+      const status = await getFreeAdQuestionStatus();
+      setFreeAdRemaining(status.remaining);
+
+      // Gunluk 2 reklamli soru hakki bittiyse veya reklam hazir degilse
+      // ara popup gostermeden direkt Paywall (Pro) ekranina yonlendir
+      if (!status.canSendWithAd || !isRewardedAdReady()) {
+        preloadRewardedAd(false);
+        const upgraded = await presentPaywall();
+        if (!upgraded) return;
+        const proCheck = await canAskQuestion(true);
+        if (!proCheck.allowed) {
+          setUploadError({
+            message: 'Aylık soru gönderme limitinizi doldurdunuz (60/60). Yeni fatura döneminde limitiniz yenilenecektir.',
+            code: 'QUESTION_QUOTA_EXCEEDED',
+          });
+          return;
+        }
+        await submitQuestion(false);
+        return;
+      }
+
+      setAdNotice(null);
+      setChoiceModalOpen(true);
+      return;
     }
-  }, [saving, uri, frame.w, frame.h, items, note, refresh, router]);
+
+    const check = await canAskQuestion(true);
+    if (!check.allowed) {
+      setUploadError({
+        message: 'Aylık soru gönderme limitinizi doldurdunuz (60/60). Yeni fatura döneminde limitiniz yenilenecektir.',
+        code: 'QUESTION_QUOTA_EXCEEDED',
+      });
+      return;
+    }
+
+    await submitQuestion(false);
+  }, [saving, uri, isPro, presentPaywall, submitQuestion]);
+
+  const handleWatchAdAndSend = useCallback(async () => {
+    if (adLoading || saving) return;
+    const status = await getFreeAdQuestionStatus();
+    setFreeAdRemaining(status.remaining);
+    if (!status.canSendWithAd) {
+      setChoiceModalOpen(false);
+      if (Platform.OS === 'ios') {
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      await presentPaywall();
+      return;
+    }
+
+    setAdLoading(true);
+    setAdNotice(null);
+    if (Platform.OS === 'ios') {
+      setChoiceModalOpen(false);
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    const res = await showRewardedAd(false);
+    setAdLoading(false);
+
+    if (res.rewarded) {
+      setChoiceModalOpen(false);
+      await submitQuestion(true);
+      return;
+    }
+
+    if (res.reason === 'dismissed') {
+      setAdNotice('Sorunu gönderebilmek için video reklamı sonuna kadar izlemen gerekiyor.');
+      setChoiceModalOpen(true);
+      return;
+    }
+
+    // Reklam acilamadiysa hatali popup gostermek yerine direkt Pro ekranina yonlendir
+    setChoiceModalOpen(false);
+    const upgraded = await presentPaywall();
+    if (!upgraded) return;
+    const proCheck = await canAskQuestion(true);
+    if (proCheck.allowed) {
+      await submitQuestion(false);
+    }
+  }, [adLoading, saving, presentPaywall, submitQuestion]);
+
+  const handleUpgradeAndSend = useCallback(async () => {
+    if (adLoading || saving) return;
+    setChoiceModalOpen(false);
+    if (Platform.OS === 'ios') {
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    const upgraded = await presentPaywall();
+    if (!upgraded) return;
+
+    const check = await canAskQuestion(true);
+    if (!check.allowed) {
+      setUploadError({
+        message: 'Aylık soru gönderme limitinizi doldurdunuz (60/60). Yeni fatura döneminde limitiniz yenilenecektir.',
+        code: 'QUESTION_QUOTA_EXCEEDED',
+      });
+      return;
+    }
+    await submitQuestion(false);
+  }, [adLoading, saving, presentPaywall, submitQuestion]);
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       {/* Ust bar */}
       <View style={styles.topBar}>
-        <IconButton icon="close" onPress={() => router.back()} />
+        <IconButton icon="close" onPress={() => (router.canGoBack() ? router.back() : router.replace('/student'))} />
         <View style={styles.flex} />
         <PressScale onPress={send} disabled={saving} hapticStyle={Haptics.ImpactFeedbackStyle.Medium}>
           <View style={[styles.saveButton, saving && styles.saveButtonDisabled]}>
@@ -285,6 +435,29 @@ export default function Annotate() {
             ))}
           </View>
 
+          {/* Ders secimi */}
+          <View style={styles.subjectSelectorWrap}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.subjectChips}
+              keyboardShouldPersistTaps="handled"
+            >
+              {subjects.map((s) => {
+                const active = s === selectedSubject;
+                return (
+                  <PressScale key={s} onPress={() => setSelectedSubject(s)} scaleTo={0.93}>
+                    <View style={[styles.subjectChip, active && styles.subjectChipActive]}>
+                      <Txt variant="tiny" color={active ? OnColor : Palette.text}>
+                        {s}
+                      </Txt>
+                    </View>
+                  </PressScale>
+                );
+              })}
+            </ScrollView>
+          </View>
+
           {/* Not alani */}
           <View style={styles.noteRow}>
             <Ionicons name="chatbubble-ellipses-outline" size={18} color={Palette.textFaint} />
@@ -340,6 +513,24 @@ export default function Annotate() {
           </View>
         </View>
       </Modal>
+
+      <RewardChoiceModal
+        visible={choiceModalOpen}
+        icon="help-circle-outline"
+        title="Sorunu Göndermeye Hazırsın"
+        message={`Kısa bir video reklam izleyerek bu sorunu hemen gönderebilir (bugün kalan hakkın: ${freeAdRemaining}/${FREE_DAILY_AD_QUESTION_LIMIT}) ya da Koçum Pro'ya geçerek reklamsız ayda 60 soru sorabilirsin.`}
+        adLabel={`Reklam İzle ve Gönder (${freeAdRemaining}/${FREE_DAILY_AD_QUESTION_LIMIT})`}
+        proLabel="Koçum Pro'ya Geç (Reklamsız)"
+        canWatchAd={freeAdRemaining > 0}
+        adLoading={adLoading}
+        adNotice={adNotice}
+        onWatchAd={() => void handleWatchAdAndSend()}
+        onUpgradePro={() => void handleUpgradeAndSend()}
+        onCancel={() => {
+          setChoiceModalOpen(false);
+          setAdNotice(null);
+        }}
+      />
 
       <AppDialog
         visible={uploadError !== null}
@@ -447,6 +638,26 @@ const styles = StyleSheet.create({
   swatchActive: {
     borderColor: Palette.text,
   },
+  subjectSelectorWrap: {
+    marginHorizontal: Space.lg,
+    marginBottom: Space.sm,
+  },
+  subjectChips: {
+    gap: Space.xs,
+    paddingVertical: 2,
+  },
+  subjectChip: {
+    paddingHorizontal: Space.md,
+    paddingVertical: 6,
+    borderRadius: pillRadius(28),
+    backgroundColor: Palette.surfaceHi,
+    borderWidth: Border.thin,
+    borderColor: Palette.border,
+  },
+  subjectChipActive: {
+    backgroundColor: Accent,
+    borderColor: Accent,
+  },
   noteRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -463,7 +674,7 @@ const styles = StyleSheet.create({
   noteInput: {
     flex: 1,
     color: Palette.text,
-    fontFamily: 'Poppins_400Regular',
+    fontFamily: Font.regular,
     fontSize: 14,
   },
   toolbar: {
@@ -522,7 +733,7 @@ const styles = StyleSheet.create({
     backgroundColor: Palette.bg,
     paddingHorizontal: Space.lg,
     color: Palette.text,
-    fontFamily: 'Poppins_400Regular',
+    fontFamily: Font.regular,
     fontSize: 15,
   },
   modalActions: {

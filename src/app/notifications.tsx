@@ -9,24 +9,36 @@ import { Card, EmptyState, IconBubble, Txt } from '@/components/ui';
 import { getNotifications, markNotificationRead } from '@/lib/api';
 import { logHandledError } from '@/lib/crash-reporter';
 import { relativeTime } from '@/lib/date';
+import { useErrorDialog } from '@/lib/error-dialog';
 import { useNotificationCenter } from '@/lib/notification-center';
 import { hrefForNotification } from '@/lib/notification-route';
 import { useStudent } from '@/lib/session';
 import type { AppNotification, NotificationType } from '@/lib/types';
 import { Accent, DetailAccent, Palette, Space } from '@/theme/tokens';
 
-const TYPE_META: Record<NotificationType, { icon: React.ComponentProps<typeof Ionicons>['name']; color: string }> = {
+const TYPE_META: Record<NotificationType | string, { icon: React.ComponentProps<typeof Ionicons>['name']; color: string }> = {
   task_assigned: { icon: 'clipboard', color: DetailAccent },
+  ai_task_assigned: { icon: 'clipboard', color: DetailAccent },
   question_answered: { icon: 'chatbubble-ellipses', color: DetailAccent },
   streak_reminder: { icon: 'flame', color: DetailAccent },
   announcement: { icon: 'megaphone', color: DetailAccent },
   lesson_scheduled: { icon: 'calendar', color: DetailAccent },
   lesson_updated: { icon: 'calendar', color: DetailAccent },
   lesson_cancelled: { icon: 'calendar-outline', color: Palette.pink },
+  pomodoro_reminder: { icon: 'timer-outline', color: DetailAccent },
+  task_reminder: { icon: 'checkbox-outline', color: DetailAccent },
+  mock_exam_reminder: { icon: 'trophy-outline', color: Palette.green },
+  curriculum_reminder: { icon: 'book-outline', color: Palette.blue },
+};
+
+const DEFAULT_META: { icon: React.ComponentProps<typeof Ionicons>['name']; color: string } = {
+  icon: 'notifications',
+  color: DetailAccent,
 };
 
 export default function Notifications() {
   useStudent();
+  const { showError } = useErrorDialog();
   const router = useRouter();
   const { markOneRead, refresh } = useNotificationCenter();
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -39,11 +51,8 @@ export default function Notifications() {
           // Baslikta duran rozeti sunucudaki gercekle esitle.
           refresh();
         })
-        .catch((err) => {
-          // Aglama hatasi ekrani bozmasin; liste bos gorunur.
-          logHandledError('NOTIFICATIONS_LOAD', err);
-        });
-    }, [refresh])
+        .catch((err) => showError(err, { title: 'Bildirimler yüklenemedi', code: 'NOTIFICATIONS_LOAD' }));
+    }, [refresh, showError])
   );
 
   /**
@@ -63,30 +72,38 @@ export default function Notifications() {
         });
       }
 
-      router.push(hrefForNotification(notification));
+      const target = hrefForNotification(notification);
+      if (target !== '/notifications') {
+        router.push(target);
+      }
     },
     [markOneRead, router]
   );
 
   return (
     <Screen tint={Accent}>
-      <ScreenHeader title="Bildirimler" subtitle="Görevlerin ve uygulama duyuruların" onBack={() => router.back()} />
+      <ScreenHeader
+        title="Bildirimler"
+        subtitle="Görevlerin ve uygulama duyuruların"
+        onBack={() => (router.canGoBack() ? router.back() : router.replace('/student'))}
+      />
 
       {notifications.length === 0 ? (
         <EmptyState
           icon="notifications-outline"
           title="Henüz bildirim yok"
-          subtitle="Hocan sana bir görev atadığında ya da bir sorunu cevapladığında burada göreceksin."
+          subtitle="Koçun sana yeni bir ödev atadığında ya da bir sorunu cevapladığında burada göreceksin."
           color={DetailAccent}
         />
       ) : (
         <View style={styles.list}>
           {notifications.map((n) => {
-            const meta = TYPE_META[n.type];
+            const meta = (n.type && TYPE_META[n.type]) || DEFAULT_META;
+            const accentColor = n.read ? undefined : (meta.color ?? DetailAccent);
             return (
               <PressScale key={n.id} onPress={() => open(n)}>
-                <Card style={styles.row} accent={n.read ? undefined : meta.color}>
-                  <IconBubble name={meta.icon} color={meta.color} size={40} />
+                <Card style={styles.row} accent={accentColor}>
+                  <IconBubble name={meta.icon ?? 'notifications'} color={meta.color ?? DetailAccent} size={40} />
                   <View style={styles.flex}>
                     <Txt variant="bodyStrong" numberOfLines={2}>
                       {n.title}

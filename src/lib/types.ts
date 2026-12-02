@@ -4,8 +4,6 @@
  * tarafinda hep "Matematik". Gorevlerde dersi ve konuyu ogretmen panelden secer.
  */
 
-export type Role = 'student' | 'teacher';
-
 export type Student = {
   id: number;
   role: 'student';
@@ -22,15 +20,38 @@ export type Student = {
   targetHighSchool: string | null;
   targetUniversity: string | null;
   targetDepartment: string | null;
-  mathTopics: string[];
   dailyHours: string | null;
-  timeframe: string | null;
+  disciplineMeaning: string[];
+  commitmentDuration: string | null;
   motivationSources: string[];
+  /** Her ders için öğrencinin okulda şu an geldiği son konu: { "Matematik": "Kareköklü İfadeler", ... } */
+  curriculumProgress?: Record<string, string>;
   onboardingCompletedAt: string | null;
 
   xp: number;
   streak: number;
   lastActiveDate: string | null;
+  lastStreakDate?: string | null;
+
+  level?: number;
+  levelTitle?: string;
+  levelCharacter?: string;
+  gamification?: {
+    highestLevelReached?: number;
+    decayStatus?: string;
+    decayWarning?: string | null;
+    shieldDaysLeft?: number;
+    championShieldUntil?: string | null;
+    dailyXp?: {
+      date: string;
+      total: number;
+      pomodoro: number;
+      tasks: number;
+      questions: number;
+      checkin: number;
+      bonus: number;
+    };
+  };
 
   createdAt: string;
   updatedAt: string;
@@ -46,10 +67,11 @@ export type OnboardingInput = {
   targetHighSchool: string;
   targetUniversity: string;
   targetDepartment: string;
-  mathTopics: string[];
   dailyHours: string;
-  timeframe: string;
+  disciplineMeaning: string[];
+  commitmentDuration: string;
   motivation: string[];
+  curriculumProgress?: Record<string, string>;
 };
 
 export type TaskCategory = 'question' | 'topic' | 'focus';
@@ -72,27 +94,15 @@ export type Task = {
   correctCount: number;
   wrongCount: number;
   dueDate: string;
-  createdBy: number | null;
+  createdBy: number | string | null;
   completedAt: string | null;
   createdAt: string;
-};
-
-export type FocusSession = {
-  id: number;
-  studentId: number;
-  subject: string;
-  plannedSec: number;
-  actualSec: number;
-  startedAt: string;
-  endedAt: string;
-  day: string;
-  completed: boolean;
 };
 
 export type QuestionStatus = 'pending' | 'in_lesson' | 'answered';
 
 /** Kanvas uzerinde tek bir cizim hareketi. */
-export type StrokeItem = {
+type StrokeItem = {
   kind: 'stroke';
   /** SVG path verisi */
   d: string;
@@ -103,7 +113,7 @@ export type StrokeItem = {
 };
 
 /** Kanvasa birakilan not. Koordinatlar piksel uzayinda, w/h ile birlikte olcekli. */
-export type TextItem = {
+type TextItem = {
   kind: 'text';
   x: number;
   y: number;
@@ -119,8 +129,6 @@ export type CanvasData = {
   items: CanvasItem[];
 };
 
-export const EMPTY_CANVAS: CanvasData = { w: 1, h: 1, items: [] };
-
 export type Question = {
   id: number;
   studentId: number;
@@ -130,6 +138,10 @@ export type Question = {
   note: string | null;
   status: QuestionStatus;
   teacherReply: string | null;
+  teacherReplyImage?: string | null;
+  replyImage?: string | null;
+  solutionImage?: string | null;
+  solutionImageUrl?: string | null;
   resolvedByStudent: boolean;
   createdAt: string;
   answeredAt: string | null;
@@ -137,12 +149,18 @@ export type Question = {
 
 export type NotificationType =
   | 'task_assigned'
+  | 'ai_task_assigned'
   | 'question_answered'
   | 'streak_reminder'
   | 'announcement'
   | 'lesson_scheduled'
   | 'lesson_updated'
-  | 'lesson_cancelled';
+  | 'lesson_cancelled'
+  | 'pomodoro_reminder'
+  | 'task_reminder'
+  | 'mock_exam_reminder'
+  | 'curriculum_reminder'
+  | 'decay_warning';
 
 export type AppNotification = {
   id: number;
@@ -157,7 +175,7 @@ export type AppNotification = {
   createdAt: string;
 };
 
-export type LessonStatus = 'scheduled' | 'cancelled';
+type LessonStatus = 'scheduled' | 'cancelled';
 
 /** Ogretmenin ogrenciyle birebir yapacagi ozel ders — gorev takviminden ayri bir kavram. */
 export type PrivateLesson = {
@@ -170,13 +188,6 @@ export type PrivateLesson = {
   status: LessonStatus;
   createdAt: string;
   updatedAt: string;
-};
-
-export type LeaderboardRow = {
-  id: number;
-  nickname: string;
-  xp: number;
-  minutes: number;
 };
 
 /** GET /me/summary yaniti — Ana Sayfa/Gorevlerim/Profil ekranlarinin ozeti. */
@@ -197,7 +208,7 @@ export type TopicBreakdown = {
 };
 
 /** Ders → konu kirilimindaki sayaclar (backend: modules/tasks/breakdown.py). */
-export type TopicCounts = {
+type TopicCounts = {
   studyAssigned: number;
   studyCompleted: number;
   questionTasks: number;
@@ -217,10 +228,10 @@ export type TopicCounts = {
 
 export type TopicReport = TopicCounts & { grade: number | null; topic: string; lastActivityAt: string | null };
 
-export type SubjectReport = TopicCounts & { subject: string; topics: TopicReport[] };
+type SubjectReport = TopicCounts & { subject: string; topics: TopicReport[] };
 
 /** Basari orani esigin altinda kalan konu; en dusukten baslayarak gelir. */
-export type WeakTopic = {
+type WeakTopic = {
   subject: string;
   grade: number | null;
   topic: string;
@@ -251,10 +262,96 @@ export type Preferences = {
   haptics: boolean;
 };
 
-/** Emoji avatarlarin yerine gecen isim bas harfleri. */
-export function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toLocaleUpperCase('tr');
-  return (parts[0][0] + parts[parts.length - 1][0]).toLocaleUpperCase('tr');
-}
+export type AiDailyRecommendation = {
+  id: string;
+  category: 'topic' | 'duration' | 'routine';
+  badge: string;
+  title: string;
+  description: string;
+  actionType: 'assign_task' | 'start_focus' | 'open_tasks' | 'open_chat';
+  actionLabel: string;
+  subject?: string;
+  topic?: string;
+  recommendedMinutes?: number;
+};
+
+export type AiCoachContext = {
+  student: {
+    id: number;
+    name: string;
+    grade: string;
+    gradeNumber: number;
+    streak: number;
+    xp?: number;
+    targetMinutes: number;
+    baseOnboardingMinutes?: number;
+    recommendedTargetMinutes?: number;
+    adjustmentType?: string;
+    adjustmentReason?: string;
+    goal?: string | null;
+    career?: string | null;
+    targetHighSchool?: string | null;
+    targetUniversity?: string | null;
+    targetDepartment?: string | null;
+  };
+  studyStats: {
+    todayMinutes: number;
+    yesterdayMinutes: number;
+    avgDailyMinutes?: number;
+    yesterdayStudied: boolean;
+    todayStudied: boolean;
+  };
+  todayTasks?: {
+    total: number;
+    done: number;
+    pending: number;
+  };
+  weakTopics: {
+    subject: string;
+    topic: string;
+    correctCount?: number;
+    wrongCount: number;
+    totalSolved?: number;
+    accuracyRate: number;
+    severityLevel?: 'critical' | 'weak' | 'developing' | 'strong' | 'untested';
+    severityLabel?: string;
+    needsTopicStudy?: boolean;
+  }[];
+  questionPerformance?: {
+    subject: string;
+    topic: string;
+    correctCount: number;
+    wrongCount: number;
+    totalSolved: number;
+    accuracyRate: number;
+    isWeak: boolean;
+    severityLevel?: 'critical' | 'weak' | 'developing' | 'strong' | 'untested';
+    severityLabel?: string;
+    needsTopicStudy?: boolean;
+  }[];
+  dailySummary?: string;
+  dailyRecommendations?: AiDailyRecommendation[];
+  greeting: string;
+  suggestedPrompts: {
+    id: string;
+    label: string;
+    prompt: string;
+  }[];
+  geminiConfigured: boolean;
+};
+
+export type AiChatMessage = {
+  id: string;
+  role: 'student' | 'raccoon';
+  text: string;
+  timestamp: string;
+  createdTasks?: Task[];
+  geminiUsed?: boolean;
+};
+
+export type AiChatResponse = {
+  reply: string;
+  createdTasks: Task[];
+  geminiUsed: boolean;
+};
+

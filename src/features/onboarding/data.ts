@@ -1,7 +1,7 @@
 import type { Ionicons } from '@expo/vector-icons';
 
 import type { MascotMood } from '@/components/mascot';
-import { Accent } from '@/theme/tokens';
+import { OnboardingPalette } from '@/theme/tokens';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -9,14 +9,15 @@ export type StepKey =
   | 'welcome'
   | 'name'
   | 'grade'
+  | 'currentTopics'
   | 'goal'
   | 'career'
   | 'highSchool'
   | 'university'
   | 'department'
-  | 'mathTopics'
   | 'dailyHours'
-  | 'timeframe'
+  | 'disciplineMeaning'
+  | 'commitmentDuration'
   | 'motivation'
   | 'summary';
 
@@ -25,14 +26,15 @@ export const ALL_STEPS: StepKey[] = [
   'welcome',
   'name',
   'grade',
+  'currentTopics',
   'goal',
   'career',
   'highSchool',
   'university',
   'department',
-  'mathTopics',
   'dailyHours',
-  'timeframe',
+  'disciplineMeaning',
+  'commitmentDuration',
   'motivation',
   'summary',
 ];
@@ -53,15 +55,15 @@ export const STEP_META: Record<
 > = {
   welcome: {
     icon: 'hand-left',
-    color: Accent,
-    title: 'Hadi seni tanıyalım! 👋',
+    color: OnboardingPalette.accent,
+    title: 'Hadi seni tanıyalım!',
     subtitle: 'Bu yolculukta seni daha iyi tanımak istiyoruz.',
     mood: 'wink',
     hero: true,
   },
   name: {
     icon: 'person',
-    color: Accent,
+    color: OnboardingPalette.accent,
     title: 'Adın ne?',
     subtitle: 'Sana nasıl hitap etmemizi istersin?',
     mood: 'happy',
@@ -69,77 +71,84 @@ export const STEP_META: Record<
   },
   grade: {
     icon: 'school',
-    color: Accent,
+    color: OnboardingPalette.accent,
     title: 'Hangi sınıftasın?',
     subtitle: 'Sana uygun bir program oluşturabilmemiz için.',
     mood: 'happy',
   },
+  currentTopics: {
+    icon: 'book',
+    color: OnboardingPalette.accent,
+    title: 'Şu an okulda hangi konudasın?',
+    subtitle: 'Türkiye Yüzyılı Maarif Modeli derslerinde geldiğin son konuyu seç; işlenmeyen konulardan ödev atamayalım.',
+    mood: 'think',
+  },
   goal: {
     icon: 'trophy',
-    color: Accent,
+    color: OnboardingPalette.accent,
     title: 'En büyük hedefin ne?',
     subtitle: 'Bu hedef, seni motive edecek pusulan olacak.',
     mood: 'cheer',
   },
   career: {
     icon: 'briefcase',
-    color: Accent,
+    color: OnboardingPalette.accent,
     title: 'İlerde hangi mesleği seçmek istiyorsun?',
     subtitle: 'Hayalindeki mesleği seç ya da yazabilirsin.',
     mood: 'think',
   },
   highSchool: {
     icon: 'business',
-    color: Accent,
+    color: OnboardingPalette.accent,
     title: 'Hangi lisede okumak istiyorsun?',
     subtitle: 'Hedeflediğin lise seni bir adım öne taşır.',
     mood: 'think',
   },
   university: {
     icon: 'library',
-    color: Accent,
+    color: OnboardingPalette.accent,
     title: 'Hangi üniversitede okumak istiyorsun?',
     subtitle: 'Hayalindeki üniversiteyi seç ya da yaz.',
     mood: 'think',
   },
   department: {
     icon: 'book',
-    color: Accent,
+    color: OnboardingPalette.accent,
     title: 'Hangi bölümü hedefliyorsun?',
     subtitle: 'İlgilendiğin bölümü seç ya da yazabilirsin.',
     mood: 'think',
   },
-  mathTopics: {
-    icon: 'calculator',
-    color: Accent,
-    title: 'Matematikte seni en çok korkutan konular neler?',
-    subtitle: 'Korkma, birlikte çalışacağımız konuları seçelim.',
-    mood: 'think',
-  },
   dailyHours: {
     icon: 'time',
-    color: Accent,
-    title: 'Günlük kaç saat çalışmayı planlıyorsun?',
-    subtitle: 'Gerçekçi bir süre seçmek çok önemli!',
+    color: OnboardingPalette.accent,
+    title: 'Günlük kaç saat çalışabilirsin?',
+    subtitle: 'Günlük düzenine gerçekten uyan süreyi seç.',
     mood: 'happy',
   },
-  timeframe: {
+  disciplineMeaning: {
+    icon: 'shield-checkmark',
+    color: OnboardingPalette.accent,
+    title: 'Disiplin senin için ne ifade ediyor?',
+    subtitle: 'Sana uyan birden fazla seçeneği işaretleyebilirsin.',
+    mood: 'think',
+  },
+  commitmentDuration: {
     icon: 'calendar',
-    color: Accent,
-    title: 'Hedeflerine ne kadar sürede ulaşmak istiyorsun?',
-    subtitle: 'Sabırlı ol, istikrarlı ilerle!',
+    color: OnboardingPalette.accent,
+    title: 'Bu çalışma düzenini ne kadar sürdürebilirsin?',
+    subtitle: 'Sürdürülebilir bir hedef, güçlü bir başlangıçtır.',
     mood: 'happy',
   },
   motivation: {
     icon: 'star',
-    color: Accent,
+    color: OnboardingPalette.accent,
     title: 'Motivasyon kaynağın nedir?',
     subtitle: 'Seni motive eden şeyleri seçebilirsin.',
     mood: 'cheer',
   },
   summary: {
     icon: 'checkmark-circle',
-    color: Accent,
+    color: OnboardingPalette.accent,
     title: 'Hazırsın!',
     subtitle: 'Hedeflerine ulaşmak için harika bir yolculuğa çıkıyoruz.',
     mood: 'cheer',
@@ -168,10 +177,17 @@ export const GRADES = [
   '6. Sınıf',
   '7. Sınıf',
   '8. Sınıf',
+  '9. Sınıf',
+  '10. Sınıf',
+  '11. Sınıf',
+  '12. Sınıf',
 ];
 
-/** "Hangi lisede/universitede/bolumde" adimlari yalnizca ortaokul (5-8) icin sorulur. */
-export const ORTAOKUL_GRADES = new Set(['5. Sınıf', '6. Sınıf', '7. Sınıf', '8. Sınıf']);
+/** Lise hedefi, henüz liseye başlamamış 1-8. sınıf öğrencilerine sorulur. */
+export const LISE_ONCESI_GRADES = new Set(GRADES.slice(0, 8));
+
+/** Üniversite ve bölüm hedefleri yalnızca lise öğrencilerine sorulur. */
+export const LISE_GRADES = new Set(GRADES.slice(8));
 
 export const GOALS = [
   'Odak yeteneğimi geliştirmek istiyorum.',
@@ -356,30 +372,6 @@ export const DEPARTMENTS = [
   'Mimari Restorasyon',
 ];
 
-/** Ortaokul MEB muhtevasindan sik korkulan/zorlanilan konu basliklari. */
-export const MATH_TOPICS = [
-  'Doğal Sayılar ve İşlemler',
-  'Tam Sayılar',
-  'Kesirler',
-  'Ondalık Sayılar',
-  'Yüzdeler',
-  'Oran ve Orantı',
-  'Cebirsel İfadeler',
-  'Denklemler',
-  'Eşitsizlikler',
-  'Üslü Sayılar',
-  'Kareköklü Sayılar',
-  'Veri Analizi',
-  'Olasılık',
-  'Doğrular ve Açılar',
-  'Üçgenler',
-  'Dörtgenler ve Çokgenler',
-  'Çember ve Daire',
-  'Alan ve Çevre Hesaplamaları',
-  'Geometrik Cisimler (Prizma, Silindir, Küre)',
-  'Simetri ve Öteleme',
-];
-
 export const DAILY_HOURS = [
   '30 dakika',
   '1 saat',
@@ -391,6 +383,14 @@ export const DAILY_HOURS = [
   '6 saat',
 ];
 
-export const TIMEFRAMES = ['3 ay', '6 ay', '1 yıl', '2 yıl', 'Daha uzun'];
+export const DISCIPLINE_MEANINGS = [
+  'Her gün küçük adımlar atmak',
+  'Planıma sadık kalmak',
+  'Canım istemese de başlayabilmek',
+  'Dikkat dağıtıcılardan uzak durmak',
+  'Başladığım işi tamamlamak',
+];
+
+export const COMMITMENT_DURATIONS = ['1 ay', '3 ay', '6 ay', '1 yıl', 'Hedefime ulaşana kadar'];
 
 export const MOTIVATIONS = ['Ailem', 'Geleceğim', 'Başarılarım', 'Arkadaşlarım', 'Hayallerim'];

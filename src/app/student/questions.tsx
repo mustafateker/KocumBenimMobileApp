@@ -1,33 +1,54 @@
 import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import { Image } from 'expo-image';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AdBanner } from '@/components/ad-banner';
 import { IconButton, NeonButton, PressScale } from '@/components/button';
 import { CanvasView } from '@/components/canvas-view';
 import { MenuButton, NotificationBell } from '@/components/header-actions';
 import { ScreenBackground } from '@/components/screen';
 import { Card, EmptyState, IconBubble, Pill, Txt } from '@/components/ui';
+import { preloadRewardedAd, showInterstitialIfEligible } from '@/lib/ads';
+import { generateQuestionHint, getCachedQuestionHint } from '@/lib/ai-question-hint';
 import { getQuestions, resolveQuestion } from '@/lib/api';
-import { logHandledError } from '@/lib/crash-reporter';
+import { apiMediaUrl } from '@/lib/api-client';
 import { relativeTime } from '@/lib/date';
+import { useErrorDialog } from '@/lib/error-dialog';
 import { persistCapturedPhoto } from '@/lib/photo-store';
 import { useStudent } from '@/lib/session';
+import { useSubscription } from '@/lib/subscription';
 import type { Question, QuestionStatus } from '@/lib/types';
-import { Accent, DetailAccent, OnColor, Palette, Radius, Space, pillRadius } from '@/theme/tokens';
+import { syncMonthlyQuestionsFromList } from '@/lib/usage-limits';
+import { Accent, Border, DetailAccent, OnColor, Palette, Radius, Space, pillRadius } from '@/theme/tokens';
 
-const STATUS_META: Record<QuestionStatus, { label: string; color: string; icon: React.ComponentProps<typeof Ionicons>['name'] }> = {
+const STATUS_META: Record<QuestionStatus | string, { label: string; color: string; icon: React.ComponentProps<typeof Ionicons>['name'] }> = {
   pending: { label: 'Hocada bekliyor', color: Palette.gold, icon: 'hourglass' },
   in_lesson: { label: 'Derste çözülecek', color: Palette.blue, icon: 'school' },
   answered: { label: 'Cevaplandı', color: Palette.green, icon: 'checkmark-circle' },
 };
 
+const DEFAULT_STATUS_META = {
+  label: 'İnceleniyor',
+  color: Palette.gold,
+  icon: 'hourglass' as React.ComponentProps<typeof Ionicons>['name'],
+};
+
 export default function Questions() {
+  const { isPro } = useSubscription();
   // Soru gonderildikten sonra buraya mode=list ile donulur.
   const { mode: initialMode } = useLocalSearchParams<{ mode?: string }>();
   const [mode, setMode] = useState<'camera' | 'list'>(initialMode === 'list' ? 'list' : 'camera');
+
+  useEffect(() => {
+    preloadRewardedAd(isPro);
+    if (mode === 'list') {
+      showInterstitialIfEligible('questions_open', isPro).catch(() => {});
+    }
+  }, [mode, isPro]);
 
   return (
     <ScreenBackground tint={Accent}>
@@ -72,8 +93,6 @@ function Header({ mode, onChange }: { mode: 'camera' | 'list'; onChange: (m: 'ca
   );
 }
 
-/* ---------------------------------- kamera --------------------------------- */
-
 function CameraPane() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -82,6 +101,7 @@ function CameraPane() {
   const [torch, setTorch] = useState(false);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
+  const { showMessage, showError } = useErrorDialog();
 
   /** Ayni anda tek bir kamera onizlemesi acik olabilir; sekmeden
    *  cikildiginda kamerayi sokup takiyoruz. */
@@ -97,18 +117,16 @@ function CameraPane() {
   );
 
   const cameraRef = useRef<CameraView>(null);
-  const [captureError, setCaptureError] = useState<string | null>(null);
 
   const shoot = useCallback(async () => {
     // `ready` kontrolu sart: onizleme hazir degilken ya da duraklatilmisken
     // takePictureAsync Android'de dogrudan firlatiyor (SDK 57 dokumani).
     if (!ready || busy) return;
     setBusy(true);
-    setCaptureError(null);
     try {
       const photo = await cameraRef.current?.takePictureAsync({ quality: 0.75 });
       if (!photo?.uri) {
-        setCaptureError('Fotoğraf alınamadı, tekrar dene.');
+        showMessage('Fotoğraf alınamadı', 'Kamera fotoğrafı vermedi. Tekrar dene.');
         return;
       }
 
@@ -117,14 +135,12 @@ function CameraPane() {
       const uri = await persistCapturedPhoto(photo.uri);
       router.push({ pathname: '/annotate', params: { uri } });
     } catch (err) {
-      // Eskiden bu hata yakalanmiyordu: yakalanmamis reddedilen soz
-      // uygulamayi hicbir sey gostermeden kapatiyordu.
-      const entry = logHandledError('CAMERA_CAPTURE', err);
-      setCaptureError(`Fotoğraf çekilemedi (${entry.code}). Tekrar dene.`);
+      // Yakalanmayan reddedilmis soz uygulamayi sessizce kapatir.
+      showError(err, { title: 'Fotoğraf çekilemedi', code: 'CAMERA_CAPTURE' });
     } finally {
       setBusy(false);
     }
-  }, [ready, busy, router]);
+  }, [ready, busy, router, showMessage, showError]);
 
   if (!permission) {
     return <View style={styles.pane} />;
@@ -165,13 +181,8 @@ function CameraPane() {
         <View style={[styles.corner, styles.cornerBR]} />
       </View>
 
-      <Txt
-        variant="small"
-        color={captureError ? Palette.pink : Palette.textDim}
-        center
-        style={styles.hint}
-      >
-        {captureError ?? 'Soruyu çerçeveye sığdır, sonra üzerine çizip hocaya yolla.'}
+      <Txt variant="small" color={Palette.textDim} center style={styles.hint}>
+        Soruyu çerçeveye sığdır, sonra üzerine çizip hocaya yolla.
       </Txt>
 
       <View style={[styles.shutterRow, { paddingBottom: insets.bottom + 100 }]}>
@@ -198,27 +209,77 @@ function CameraPane() {
   );
 }
 
-/* -------------------------------- soru listesi ------------------------------ */
+const DEMO_QUESTIONS: Question[] = [
+  {
+    id: 991,
+    studentId: 1,
+    subject: 'Matematik',
+    imageUrl: 'https://images.unsplash.com/photo-1635070041078-e363dbe005cb?w=600',
+    strokes: { w: 1000, h: 1000, items: [] },
+    note: 'Parantez içi işlem önceliğini nasıl belirlemeliyim?',
+    status: 'answered',
+    teacherReply: 'Önce parantez içi işlem yapılır: 24 : (3 + 5) = 24 : 8 = 3. Ardından çarpma işlemi tamamlanır.',
+    resolvedByStudent: true,
+    createdAt: new Date().toISOString(),
+    answeredAt: new Date().toISOString(),
+  },
+  {
+    id: 992,
+    studentId: 1,
+    subject: 'Fen Bilimleri',
+    imageUrl: 'https://images.unsplash.com/photo-1532094349884-543bc11b234d?w=600',
+    strokes: { w: 1000, h: 1000, items: [] },
+    note: 'Pürüzlü yüzeylerde sürtünme kuvveti hareketi nasıl etkiler?',
+    status: 'answered',
+    teacherReply: 'Pürüzlü yüzeylerde sürtünme kuvveti artar ve cismin hareketini yavaşlatır.',
+    resolvedByStudent: true,
+    createdAt: new Date(Date.now() - 7200000).toISOString(),
+    answeredAt: new Date(Date.now() - 3600000).toISOString(),
+  },
+];
 
 function QuestionList() {
   useStudent();
+  const { demo } = useLocalSearchParams<{ demo?: string }>();
   const insets = useSafeAreaInsets();
-  const [questions, setQuestions] = useState<Question[]>([]);
+  const [questions, setQuestions] = useState<Question[]>(() => (demo === '1' ? DEMO_QUESTIONS : []));
+  const [filterSubject, setFilterSubject] = useState<string>('all');
+  const [activeSolution, setActiveSolution] = useState<{
+    imageUri?: string | null;
+    replyText?: string | null;
+  } | null>(null);
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const { showError } = useErrorDialog();
 
   useFocusEffect(
     useCallback(() => {
+      if (demo === '1') return;
       getQuestions()
-        .then(setQuestions)
-        .catch((err) => {
-          // Aglama hatasi ekrani bozmasin; liste bos gorunur, sebebi kayda dussun.
-          logHandledError('QUESTIONS_LOAD', err);
-        });
-    }, [])
+        .then((res) => {
+          const list = Array.isArray(res) ? res : [];
+          setQuestions(list);
+          void syncMonthlyQuestionsFromList(list);
+        })
+        .catch((err) => showError(err, { title: 'Sorular yüklenemedi', code: 'QUESTIONS_LOAD' }));
+    }, [demo, showError])
   );
 
   const handleResolved = useCallback((updated: Question) => {
     setQuestions((prev) => prev.map((q) => (q.id === updated.id ? updated : q)));
   }, []);
+
+  const availableSubjects = useMemo(() => {
+    const set = new Set<string>();
+    questions.forEach((q) => {
+      if (q.subject) set.add(q.subject);
+    });
+    return Array.from(set);
+  }, [questions]);
+
+  const filteredQuestions = useMemo(() => {
+    if (filterSubject === 'all') return questions;
+    return questions.filter((q) => q.subject === filterSubject);
+  }, [questions, filterSubject]);
 
   if (questions.length === 0) {
     return (
@@ -232,20 +293,237 @@ function QuestionList() {
   }
 
   return (
-    <ScrollView
-      contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 110 }]}
-      showsVerticalScrollIndicator={false}
-    >
-      {questions.map((q) => (
-        <QuestionCard key={q.id} question={q} onResolved={handleResolved} />
-      ))}
-    </ScrollView>
+    <>
+      {availableSubjects.length > 0 ? (
+        <View style={styles.filterWrap}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterChips}
+          >
+            <PressScale onPress={() => setFilterSubject('all')} scaleTo={0.94}>
+              <View style={[styles.filterChip, filterSubject === 'all' && styles.filterChipActive]}>
+                <Txt variant="tiny" color={filterSubject === 'all' ? OnColor : Palette.textDim}>
+                  Tümü ({questions.length})
+                </Txt>
+              </View>
+            </PressScale>
+            {availableSubjects.map((s: string) => {
+              const count = questions.filter((q: Question) => q.subject === s).length;
+              const active = filterSubject === s;
+              return (
+                <PressScale key={s} onPress={() => setFilterSubject(s)} scaleTo={0.94}>
+                  <View style={[styles.filterChip, active && styles.filterChipActive]}>
+                    <Txt variant="tiny" color={active ? OnColor : Palette.textDim}>
+                      {s} ({count})
+                    </Txt>
+                  </View>
+                </PressScale>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
+
+      <ScrollView
+        contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 110 }]}
+        showsVerticalScrollIndicator={false}
+      >
+        {filteredQuestions.map((q: Question) => (
+          <QuestionCard
+            key={q.id}
+            question={q}
+            onResolved={handleResolved}
+            onViewImage={(uri) => setPreviewImage(uri)}
+            onViewSolution={(data) => setActiveSolution(data)}
+          />
+        ))}
+        <AdBanner style={{ marginTop: Space.md, marginBottom: Space.sm }} />
+      </ScrollView>
+
+      {/* Koçun Çözümü Modalı (Görsel ve varsa açıklama) */}
+      <Modal
+        visible={Boolean(activeSolution)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setActiveSolution(null)}
+      >
+        <Pressable style={styles.fullImageBackdrop} onPress={() => setActiveSolution(null)}>
+          <View style={styles.solutionModalHeader}>
+            <View style={styles.solutionModalHeaderTitle}>
+              <Ionicons name="sparkles" size={18} color="#FFFFFF" />
+              <Txt variant="section" color="#FFFFFF">
+                Koçunun Çözümü
+              </Txt>
+            </View>
+            <Pressable
+              style={styles.fullImageClose}
+              onPress={() => setActiveSolution(null)}
+              hitSlop={15}
+            >
+              <Ionicons name="close-circle" size={38} color="#FFFFFF" />
+            </Pressable>
+          </View>
+
+          {activeSolution?.imageUri ? (
+            <Pressable onPress={(e) => e.stopPropagation()} style={styles.fullImageContainer}>
+              <Image
+                source={{ uri: apiMediaUrl(activeSolution.imageUri) }}
+                style={styles.fullImage}
+                contentFit="contain"
+              />
+            </Pressable>
+          ) : null}
+
+          {activeSolution?.replyText ? (
+            <Pressable onPress={(e) => e.stopPropagation()} style={styles.modalReplyBox}>
+              <Ionicons name="chatbubble-ellipses" size={16} color={Palette.green} />
+              <Txt variant="small" color={Palette.text} style={styles.flex}>
+                {activeSolution.replyText}
+              </Txt>
+            </Pressable>
+          ) : null}
+        </Pressable>
+      </Modal>
+
+      {/* Soru Fotoğrafı Önizleme Modalı */}
+      <Modal
+        visible={Boolean(previewImage)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewImage(null)}
+      >
+        <Pressable style={styles.fullImageBackdrop} onPress={() => setPreviewImage(null)}>
+          <Pressable style={styles.fullImageClose} onPress={() => setPreviewImage(null)} hitSlop={15}>
+            <Ionicons name="close-circle" size={40} color="#FFFFFF" />
+          </Pressable>
+          {previewImage ? (
+            <Pressable onPress={(e) => e.stopPropagation()} style={styles.fullImageContainer}>
+              <Image
+                source={{ uri: apiMediaUrl(previewImage) }}
+                style={styles.fullImage}
+                contentFit="contain"
+              />
+            </Pressable>
+          ) : null}
+        </Pressable>
+      </Modal>
+    </>
   );
 }
 
-function QuestionCard({ question, onResolved }: { question: Question; onResolved: (q: Question) => void }) {
-  const meta = STATUS_META[question.status];
+function QuestionCard({
+  question,
+  onResolved,
+  onViewImage,
+  onViewSolution,
+}: {
+  question: Question;
+  onResolved: (q: Question) => void;
+  onViewImage: (uri: string) => void;
+  onViewSolution: (data: { imageUri?: string | null; replyText?: string | null }) => void;
+}) {
+  const student = useStudent();
+  const { isPro } = useSubscription();
+  const meta = (question.status && STATUS_META[question.status]) || DEFAULT_STATUS_META;
   const [busy, setBusy] = useState(false);
+  const [replyImgLoading, setReplyImgLoading] = useState(true);
+  const [replyImgFailed, setReplyImgFailed] = useState(false);
+  const [aiHint, setAiHint] = useState<string | null>(null);
+  const [hintLoading, setHintLoading] = useState(false);
+  const [hintVisible, setHintVisible] = useState(false);
+  const { showError } = useErrorDialog();
+
+  useEffect(() => {
+    getCachedQuestionHint(question.id).then((cached) => {
+      if (cached) {
+        setAiHint(cached);
+        setHintVisible(true);
+      }
+    });
+  }, [question.id]);
+
+  const handleFetchHint = useCallback(async (forceRefresh = false) => {
+    const isErrorOrInvalid =
+      Boolean(aiHint) &&
+      (aiHint!.includes('duraklatıldı') ||
+        aiHint!.includes('kota') ||
+        aiHint!.includes('tespit edilemedi') ||
+        aiHint!.includes('okunabilir bir soru'));
+    if (aiHint && !forceRefresh && !isErrorOrInvalid) {
+      setHintVisible((v) => !v);
+      return;
+    }
+    setHintLoading(true);
+    try {
+      const hint = await generateQuestionHint({
+        questionId: question.id,
+        imageUrl: question.imageUrl,
+        note: question.note ?? undefined,
+        subject: question.subject ?? 'Matematik',
+        grade: student.grade ?? undefined,
+        forceRefresh: forceRefresh || isErrorOrInvalid,
+        isPro,
+      });
+      setAiHint(hint);
+      setHintVisible(true);
+    } catch {
+      // sessizce devam
+    } finally {
+      setHintLoading(false);
+    }
+  }, [aiHint, isPro, question.id, question.imageUrl, question.note, question.subject, student.grade]);
+
+  let rawReply = (question.teacherReply || '').trim();
+  let embeddedSolutionImage: string | null = null;
+  if (rawReply.includes('[SOLUTION_IMAGE]:')) {
+    const parts = rawReply.split('[SOLUTION_IMAGE]:');
+    rawReply = parts[0].trim();
+    embeddedSolutionImage = parts[1]?.trim() || null;
+  }
+  if (!embeddedSolutionImage && (rawReply.startsWith('data:image/') || rawReply.startsWith('http://') || rawReply.startsWith('https://'))) {
+    embeddedSolutionImage = rawReply;
+    rawReply = '';
+  }
+
+  let rawSolutionUri =
+    question.teacherReplyImage ||
+    question.replyImage ||
+    question.solutionImage ||
+    question.solutionImageUrl ||
+    (question as any).teacher_reply_image ||
+    (question as any).reply_image ||
+    (question as any).solution_image ||
+    embeddedSolutionImage;
+
+  // MinIO dahili adresi ise (localhost:9000 vb.), istemcinin erisebildigi proxy rotasina bagla
+  if (
+    rawSolutionUri &&
+    /localhost|127\.0\.0\.1|:9000|\/kocum-benim\//i.test(rawSolutionUri)
+  ) {
+    const match = (question.imageUrl || '').match(/token=([^&]+)/);
+    const tokenQuery = match ? `?token=${match[1]}` : '';
+    rawSolutionUri = `/questions/${question.id}/reply-image${tokenQuery}`;
+  }
+
+  const solutionImageUri =
+    rawSolutionUri ||
+    (question.status === 'answered' && question.id < 900 ? `/questions/${question.id}/reply-image` : null);
+
+  const cleanReplyText =
+    rawReply &&
+    rawReply !== 'Çözüm görseli eklendi.' &&
+    rawReply !== 'Çözüm görseli eklendi' &&
+    rawReply !== 'Çözüldü.'
+      ? rawReply
+      : null;
+
+  const handleOpenSolution = useCallback(() => {
+    onViewSolution({
+      imageUri: solutionImageUri,
+      replyText: cleanReplyText,
+    });
+  }, [onViewSolution, solutionImageUri, cleanReplyText]);
 
   const markResolved = useCallback(async () => {
     setBusy(true);
@@ -253,34 +531,205 @@ function QuestionCard({ question, onResolved }: { question: Question; onResolved
       const updated = await resolveQuestion(question.id);
       onResolved(updated);
     } catch (err) {
-      // Aglama hatasi karti bozmasin; kullanici tekrar deneyebilir.
-      logHandledError('QUESTION_RESOLVE', err);
+      showError(err, { title: 'Soru güncellenemedi', code: 'QUESTION_RESOLVE' });
     } finally {
       setBusy(false);
     }
-  }, [question.id, onResolved]);
+  }, [question.id, onResolved, showError]);
 
   return (
     <Card accent={meta.color} style={styles.questionCard}>
       <View style={styles.questionHead}>
+        {question.subject ? (
+          <Pill label={question.subject} color={Palette.purple} icon="book-outline" />
+        ) : null}
         <Pill label={meta.label} color={meta.color} icon={meta.icon} />
         {question.resolvedByStudent ? <Pill label="Kendim Çözdüm" color={Palette.green} icon="checkmark-circle" /> : null}
       </View>
 
       {question.imageUrl ? (
-        <CanvasView imageUri={question.imageUrl} canvas={question.strokes} style={styles.thumb} />
+        <PressScale onPress={() => onViewImage(question.imageUrl)}>
+          <View style={styles.thumbWrapper}>
+            <CanvasView imageUri={question.imageUrl} canvas={question.strokes} style={styles.thumb} />
+            <View style={styles.zoomBadge}>
+              <Ionicons name="scan-outline" size={13} color="#FFFFFF" />
+              <Txt variant="tiny" color="#FFFFFF">
+                Büyüt
+              </Txt>
+            </View>
+          </View>
+        </PressScale>
+      ) : question.status === 'answered' ? (
+        <View style={styles.expiredNotice}>
+          <Ionicons name="time-outline" size={14} color={Palette.textDim} />
+          <Txt variant="tiny" color={Palette.textDim}>
+            Cevaplanan soru görseli 2 günlük süre dolduğu için temizlendi.
+          </Txt>
+        </View>
       ) : null}
 
       {question.note ? <Txt variant="small">{question.note}</Txt> : null}
 
-      {question.teacherReply ? (
-        <View style={styles.reply}>
-          <Ionicons name="chatbubble-ellipses" size={15} color={Palette.green} />
-          <Txt variant="small" color={Palette.text} style={styles.flex}>
-            {question.teacherReply}
-          </Txt>
+      {/* Koçum'dan İpucu Al (Adım Adım Yol Gösterici) */}
+      <View style={styles.aiHintContainer}>
+        <PressScale onPress={handleFetchHint} scaleTo={0.97}>
+          <View style={[styles.aiHintButton, aiHint && styles.aiHintButtonActive]}>
+            <View style={styles.aiHintBtnLeft}>
+              <Ionicons name="sparkles" size={15} color={DetailAccent} />
+              <Txt variant="smallStrong" color={Palette.text}>
+                {hintLoading
+                  ? "Koçum İpucu Hazırlıyor..."
+                  : aiHint
+                    ? (hintVisible ? "İpucunu Gizle" : "Koçum'un İpucunu Gör")
+                    : "Koçum'dan İpucu Al"}
+              </Txt>
+            </View>
+            {hintLoading ? (
+              <ActivityIndicator size="small" color={DetailAccent} />
+            ) : (
+              <Ionicons
+                name={hintVisible ? "chevron-up" : "chevron-down"}
+                size={14}
+                color={Palette.textDim}
+              />
+            )}
+          </View>
+        </PressScale>
+
+        {hintVisible && aiHint ? (() => {
+          const isLimitReached =
+            aiHint.includes('duraklatıldı') ||
+            aiHint.includes('kota') ||
+            aiHint.includes('hakkın');
+          const isInvalidQuestion =
+            !isLimitReached &&
+            (aiHint.includes('tespit edilemedi') ||
+              aiHint.includes('okunabilir bir soru') ||
+              aiHint.includes('net bir fotoğraf'));
+
+          const boxStyle = isLimitReached
+            ? styles.aiHintBoxInfo
+            : isInvalidQuestion
+              ? styles.aiHintBoxWarning
+              : styles.aiHintBox;
+
+          const titleColor = isLimitReached
+            ? Palette.blue
+            : isInvalidQuestion
+              ? Palette.gold
+              : DetailAccent;
+
+          const titleText = isLimitReached
+            ? 'SERVİS DURUMU'
+            : isInvalidQuestion
+              ? 'SORU TESPİT EDİLEMEDİ'
+              : "KOÇUM'UN İPUCU";
+
+          return (
+            <View style={[styles.aiHintBox, boxStyle]}>
+              <View style={styles.aiHintHead}>
+                {isLimitReached ? (
+                  <Ionicons name="time-outline" size={14} color={Palette.blue} />
+                ) : isInvalidQuestion ? (
+                  <Ionicons name="alert-circle" size={14} color={Palette.gold} />
+                ) : (
+                  <View style={styles.aiHintDot} />
+                )}
+                <Txt variant="tiny" color={titleColor} style={styles.aiHintTitle}>
+                  {titleText}
+                </Txt>
+                {isInvalidQuestion || isLimitReached ? (
+                  <PressScale onPress={() => handleFetchHint(true)} style={styles.aiHintRetryBtn}>
+                    <Ionicons name="refresh" size={12} color={Palette.textDim} />
+                    <Txt variant="tiny" color={Palette.textDim}>
+                      Yeniden Dene
+                    </Txt>
+                  </PressScale>
+                ) : null}
+              </View>
+              <Txt variant="small" color={Palette.text} style={styles.aiHintText}>
+                {aiHint}
+              </Txt>
+            </View>
+          );
+        })() : null}
+      </View>
+
+      {/* Soru Cevaplandıysa Her Zaman Belirgin "Çözümü Gör" Butonu ve Çözüm Bölümü */}
+      {question.status === 'answered' && (
+        <View style={styles.solutionContainer}>
+          <PressScale onPress={handleOpenSolution}>
+            <View style={styles.viewSolutionButton}>
+              <View style={styles.viewSolutionLeft}>
+                <Ionicons name="sparkles" size={17} color="#FFFFFF" />
+                <Txt variant="smallStrong" color="#FFFFFF">
+                  Çözümü Gör
+                </Txt>
+              </View>
+              <View style={styles.viewSolutionRight}>
+                <Txt variant="tiny" color="rgba(255, 255, 255, 0.9)">
+                  Görseli İncele
+                </Txt>
+                <Ionicons name="chevron-forward" size={16} color="#FFFFFF" />
+              </View>
+            </View>
+          </PressScale>
+
+          {/* Kart içinde doğrudan çözüm görseli önizlemesi */}
+          {solutionImageUri ? (
+            <PressScale onPress={handleOpenSolution}>
+              <View style={styles.replyImageWrapper}>
+                <Image
+                  source={{ uri: apiMediaUrl(solutionImageUri) }}
+                  style={styles.replyImage}
+                  contentFit="contain"
+                  onLoadStart={() => {
+                    setReplyImgLoading(true);
+                    setReplyImgFailed(false);
+                  }}
+                  onLoad={() => {
+                    setReplyImgLoading(false);
+                    setReplyImgFailed(false);
+                  }}
+                  onError={() => {
+                    setReplyImgLoading(false);
+                    setReplyImgFailed(true);
+                  }}
+                />
+                {replyImgLoading && !replyImgFailed ? (
+                  <View style={styles.replyImageOverlayCenter}>
+                    <ActivityIndicator size="small" color={Palette.green} />
+                  </View>
+                ) : null}
+                {replyImgFailed ? (
+                  <View style={styles.replyImageOverlayCenter}>
+                    <Ionicons name="alert-circle-outline" size={20} color={Palette.textDim} />
+                    <Txt variant="tiny" color={Palette.textDim}>
+                      Görsel yüklenemedi
+                    </Txt>
+                  </View>
+                ) : null}
+                <View style={styles.zoomBadge}>
+                  <Ionicons name="scan-outline" size={13} color="#FFFFFF" />
+                  <Txt variant="tiny" color="#FFFFFF">
+                    Büyüt
+                  </Txt>
+                </View>
+              </View>
+            </PressScale>
+          ) : null}
+
+          {/* Koçun yazılı yanıtı varsa kart içinde göster */}
+          {cleanReplyText ? (
+            <View style={styles.reply}>
+              <Ionicons name="chatbubble-ellipses" size={15} color={Palette.green} />
+              <Txt variant="small" color={Palette.text} style={styles.flex}>
+                {cleanReplyText}
+              </Txt>
+            </View>
+          ) : null}
         </View>
-      ) : null}
+      )}
 
       <View style={styles.questionFoot}>
         <Txt variant="tiny" color={Palette.textFaint}>
@@ -386,6 +835,26 @@ const styles = StyleSheet.create({
     borderRadius: 32,
     backgroundColor: DetailAccent,
   },
+  filterWrap: {
+    paddingHorizontal: Space.lg,
+    marginBottom: Space.sm,
+  },
+  filterChips: {
+    gap: Space.xs,
+    paddingVertical: 2,
+  },
+  filterChip: {
+    paddingHorizontal: Space.md,
+    paddingVertical: 6,
+    borderRadius: pillRadius(28),
+    backgroundColor: Palette.surface,
+    borderWidth: Border.thin,
+    borderColor: Palette.border,
+  },
+  filterChipActive: {
+    backgroundColor: Accent,
+    borderColor: Accent,
+  },
   listContent: {
     paddingHorizontal: Space.lg,
     gap: Space.md,
@@ -417,11 +886,200 @@ const styles = StyleSheet.create({
   thumb: {
     height: 180,
   },
+  thumbWrapper: {
+    borderRadius: Radius.md,
+    overflow: 'hidden',
+  },
+  expiredNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space.xs,
+    paddingVertical: Space.xs,
+    paddingHorizontal: Space.sm,
+    borderRadius: Radius.sm,
+    backgroundColor: 'rgba(58, 57, 103, 0.08)',
+  },
   reply: {
     flexDirection: 'row',
     gap: Space.sm,
     padding: Space.md,
     borderRadius: Radius.md,
     backgroundColor: Palette.greenSoft,
+  },
+  solutionContainer: {
+    gap: Space.xs,
+    padding: Space.sm,
+    borderRadius: Radius.md,
+    backgroundColor: Palette.greenSoft,
+    borderWidth: 1,
+    borderColor: '#D1FAE5',
+  },
+  viewSolutionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: Space.sm + 4,
+    paddingHorizontal: Space.lg,
+    borderRadius: Radius.md,
+    backgroundColor: Palette.green,
+  },
+  viewSolutionLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space.xs,
+  },
+  viewSolutionRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  replyImageWrapper: {
+    height: 180,
+    borderRadius: Radius.sm,
+    overflow: 'hidden',
+    backgroundColor: Palette.surfaceHi,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  replyImage: {
+    width: '100%',
+    height: '100%',
+  },
+  replyImageOverlayCenter: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Space.xs,
+    backgroundColor: Palette.surfaceHi,
+  },
+  zoomBadge: {
+    position: 'absolute',
+    bottom: Space.xs,
+    right: Space.xs,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: Space.sm,
+    paddingVertical: 3,
+    borderRadius: pillRadius(20),
+    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+  },
+  fullImageBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.92)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Space.md,
+  },
+  fullImageClose: {
+    position: 'absolute',
+    top: 50,
+    right: 20,
+    zIndex: 10,
+    padding: Space.xs,
+  },
+  solutionModalHeader: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Space.lg,
+    paddingTop: 50,
+    paddingBottom: Space.md,
+  },
+  solutionModalHeaderTitle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space.xs,
+  },
+  modalReplyBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space.sm,
+    width: '90%',
+    marginTop: Space.md,
+    padding: Space.md,
+    borderRadius: Radius.md,
+    backgroundColor: Palette.surface,
+  },
+  fullImageContainer: {
+    width: '100%',
+    height: '80%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fullImage: {
+    width: '100%',
+    height: '100%',
+  },
+  aiHintContainer: {
+    gap: Space.xs,
+  },
+  aiHintButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: Space.sm,
+    paddingHorizontal: Space.md,
+    borderRadius: Radius.md,
+    backgroundColor: Palette.surfaceHi,
+    borderWidth: Border.thin,
+    borderColor: Palette.border,
+  },
+  aiHintButtonActive: {
+    borderColor: 'rgba(251, 174, 117, 0.4)',
+  },
+  aiHintBtnLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space.xs,
+  },
+  aiHintBox: {
+    padding: Space.md,
+    borderRadius: Radius.md,
+    backgroundColor: '#FFFDF9',
+    borderWidth: 1,
+    borderColor: 'rgba(251, 174, 117, 0.35)',
+    gap: 4,
+  },
+  aiHintBoxWarning: {
+    backgroundColor: '#FFFBEB',
+    borderColor: 'rgba(245, 158, 11, 0.35)',
+  },
+  aiHintBoxInfo: {
+    backgroundColor: '#F0F9FF',
+    borderColor: 'rgba(59, 130, 246, 0.35)',
+  },
+  aiHintRetryBtn: {
+    marginLeft: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: Space.xs,
+    paddingVertical: 2,
+    borderRadius: Radius.sm,
+    backgroundColor: 'rgba(0,0,0,0.05)',
+  },
+  aiHintHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  aiHintDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: DetailAccent,
+  },
+  aiHintTitle: {
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
+  aiHintText: {
+    lineHeight: 20,
   },
 });

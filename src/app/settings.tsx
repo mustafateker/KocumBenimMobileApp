@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, Switch, View } from 'react-native';
+import { Linking, Platform, StyleSheet, Switch, View } from 'react-native';
 
 import { AppDialog } from '@/components/app-dialog';
 import { GhostButton, NeonButton, PressScale } from '@/components/button';
@@ -9,8 +9,14 @@ import { Screen, ScreenHeader } from '@/components/screen';
 import { Card, IconBubble, SectionLabel, TextField, Txt } from '@/components/ui';
 import { changePassword, deleteAccount, getPreferences, patchMe, patchPreferences } from '@/lib/api';
 import { ApiError } from '@/lib/api-client';
+import { useShowExamCountdown } from '@/lib/countdown-settings';
+import { useErrorDialog } from '@/lib/error-dialog';
+import { getExamTrack, isExamYearStudent } from '@/lib/mock-exams';
 import { useSession, useStudent } from '@/lib/session';
+import { requestAppleRevocationCode } from '@/lib/social-auth';
+import { useSubscription } from '@/lib/subscription';
 import type { Preferences } from '@/lib/types';
+import { EMAIL_RE } from '@/lib/validation';
 import { Accent, DetailAccent, Palette, Space } from '@/theme/tokens';
 
 const DEFAULT_PREFS: Preferences = {
@@ -24,90 +30,161 @@ const DEFAULT_PREFS: Preferences = {
 export default function Settings() {
   const student = useStudent();
   const router = useRouter();
-  const { signOut, setUser } = useSession();
+  const { user, signOut, setUser, authProvider } = useSession();
+  const { showMessage, showError } = useErrorDialog();
+  const { isPro, presentPaywall, restorePurchases } = useSubscription();
+
+  const isLgs = getExamTrack(student.grade) === 'lgs';
+  const { enabled: examCountdownEnabled, setEnabled: setExamCountdownEnabled } = useShowExamCountdown();
 
   const [prefs, setPrefs] = useState<Preferences>(DEFAULT_PREFS);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+
+  const handleManageOrUpgradeSubscription = useCallback(() => {
+    if (isPro) {
+      const manageUrl =
+        Platform.OS === 'ios'
+          ? 'https://apps.apple.com/account/subscriptions'
+          : 'https://play.google.com/store/account/subscriptions?package=com.triworkster.kocumbenimmobileapp';
+      Linking.openURL(manageUrl).catch(() => {});
+      return;
+    }
+    void presentPaywall();
+  }, [isPro, presentPaywall]);
+
+  const handleRestore = useCallback(async () => {
+    if (restoring) return;
+    setRestoring(true);
+    try {
+      const success = await restorePurchases();
+      if (success) {
+        showMessage('Satın Alımlar Geri Yüklendi', 'Koçum Pro üyeliğiniz başarıyla etkinleştirildi.');
+      } else {
+        showMessage('Abonelik Bulunamadı', 'Bu hesapla ilişkili aktif bir Koçum Pro aboneliği bulunamadı.');
+      }
+    } catch (err) {
+      showError(err, { title: 'Geri yükleme başarısız', code: 'RESTORE_PURCHASES' });
+    } finally {
+      setRestoring(false);
+    }
+  }, [restoring, restorePurchases, showMessage, showError]);
 
   useEffect(() => {
+    if (!user) return;
     getPreferences()
       .then(setPrefs)
-      .catch(() => {
-        // Aglama hatasi ekrani bozmasin; varsayilan degerler kalir.
-      });
-  }, []);
+      .catch((err) => showError(err, { title: 'Tercihler yüklenemedi', code: 'PREFERENCES_LOAD' }));
+  }, [user, showError]);
 
-  const togglePref = useCallback((key: keyof Preferences, value: boolean) => {
-    setPrefs((p) => ({ ...p, [key]: value }));
-    patchPreferences({ [key]: value }).catch(() => {
-      // Sunucuya yazilamadiysa bir sonraki acilista eski deger geri gelir.
-    });
-  }, []);
+  const togglePref = useCallback(
+    (key: keyof Preferences, value: boolean) => {
+      setPrefs((p) => ({ ...p, [key]: value }));
+      patchPreferences({ [key]: value }).catch((err) => {
+        setPrefs((p) => ({ ...p, [key]: !value }));
+        showError(err, { title: 'Tercih kaydedilemedi', code: 'PREFERENCE_SAVE' });
+      });
+    },
+    [showError]
+  );
 
   const [changingPassword, setChangingPassword] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [savingPassword, setSavingPassword] = useState(false);
 
   const submitPassword = useCallback(async () => {
     if (savingPassword) return;
+    if (!currentPassword) {
+      showMessage('Eksik bilgi', 'Mevcut parolanı gir.');
+      return;
+    }
     if (newPassword.length < 4) {
-      setPasswordError('Yeni parola en az 4 karakter olmalı.');
+      showMessage('Parola çok kısa', 'Yeni parola en az 4 karakter olmalı.');
       return;
     }
     setSavingPassword(true);
-    setPasswordError(null);
     try {
       await changePassword(currentPassword, newPassword);
       setChangingPassword(false);
       setCurrentPassword('');
       setNewPassword('');
+      showMessage('Parola güncellendi', 'Yeni parolan kaydedildi.');
     } catch (err) {
-      setPasswordError(err instanceof ApiError ? 'Mevcut parola hatalı.' : 'Bir hata oluştu, tekrar dene.');
+      if (err instanceof ApiError && (err.code === 'INVALID_CREDENTIALS' || err.status === 401 || err.status === 403)) {
+        showMessage('Parola değiştirilemedi', 'Mevcut parola hatalı.');
+      } else {
+        showError(err, { title: 'Parola değiştirilemedi', code: 'PASSWORD_CHANGE' });
+      }
     } finally {
       setSavingPassword(false);
     }
-  }, [savingPassword, newPassword, currentPassword]);
+  }, [savingPassword, newPassword, currentPassword, showMessage, showError]);
 
   const [editingParentEmail, setEditingParentEmail] = useState(false);
   const [parentEmailInput, setParentEmailInput] = useState(student.parentEmail ?? '');
-  const [parentEmailError, setParentEmailError] = useState<string | null>(null);
   const [savingParentEmail, setSavingParentEmail] = useState(false);
 
   const submitParentEmail = useCallback(async () => {
     if (savingParentEmail) return;
+    const email = parentEmailInput.trim();
+    if (email && !EMAIL_RE.test(email)) {
+      showMessage('Geçersiz e-posta', 'Geçerli bir veli e-posta adresi gir.');
+      return;
+    }
     setSavingParentEmail(true);
-    setParentEmailError(null);
     try {
-      const updated = await patchMe({ parentEmail: parentEmailInput.trim() || null });
+      const updated = await patchMe({ parentEmail: email || null });
       setUser(updated);
       setEditingParentEmail(false);
-    } catch {
-      setParentEmailError('Kaydedilemedi, tekrar dene.');
+    } catch (err) {
+      showError(err, { title: 'Kaydedilemedi', code: 'PARENT_EMAIL_SAVE' });
     } finally {
       setSavingParentEmail(false);
     }
-  }, [savingParentEmail, parentEmailInput, setUser]);
+  }, [savingParentEmail, parentEmailInput, setUser, showMessage, showError]);
 
-  const confirmDelete = useCallback(() => setDeleteDialogOpen(true), []);
+  const confirmDelete = useCallback(() => {
+    if (deleting) return;
+    setDeleteDialogOpen(true);
+  }, [deleting]);
 
   const deleteNow = useCallback(async () => {
+    if (deleting) return;
     setDeleteDialogOpen(false);
-    await deleteAccount();
+    setDeleting(true);
+    try {
+      // Yalnizca Apple ile giris yapmis kullanicilar icin ek iptal yetki kodu al (Apple Guideline 5.1.1(v)).
+      // Sunucuda zaten appleRefreshToken kayitliysa bu kod olmadan da iptal tamamlanir.
+      const isAppleUser =
+        Platform.OS === 'ios' &&
+        (authProvider === 'apple' || student.email?.endsWith('@privaterelay.appleid.com'));
+      const appleAuthCode = isAppleUser ? await requestAppleRevocationCode() : null;
+      await deleteAccount(appleAuthCode);
+    } catch (err) {
+      setDeleting(false);
+      showError(err, { title: 'Hesap silinemedi', code: 'ACCOUNT_DELETE' });
+      return;
+    }
+    setDeleting(false);
     await signOut();
     router.replace('/login');
-  }, [signOut, router]);
+  }, [deleting, authProvider, student.email, signOut, router, showError]);
 
   return (
     <Screen>
-      <ScreenHeader title="Ayarlar" subtitle="Hesabını ve tercihlerini yönet" onBack={() => router.back()} />
+      <ScreenHeader
+        title="Ayarlar"
+        subtitle="Hesabını ve tercihlerini yönet"
+        onBack={() => (router.canGoBack() ? router.back() : router.replace('/student'))}
+      />
 
       {/* Hesap */}
       <View style={styles.section}>
         <SectionLabel>Hesap</SectionLabel>
         <Card style={styles.list}>
-          <SettingRow icon="mail-outline" label="E-posta" trailing={student.email ?? '—'} />
+          <SettingRow icon="person-outline" label="Kullanıcı adı" trailing={student.email ?? '—'} />
           <PressScale onPress={() => setEditingParentEmail((c) => !c)}>
             <SettingRow
               icon="people-outline"
@@ -126,15 +203,9 @@ export default function Settings() {
                 keyboardType="email-address"
                 autoCapitalize="none"
               />
-              {parentEmailError ? (
-                <Txt variant="small" color={Palette.pink}>
-                  {parentEmailError}
-                </Txt>
-              ) : (
-                <Txt variant="small" color={Palette.textDim}>
-                  İlerleme raporların bu adrese gönderilebilir.
-                </Txt>
-              )}
+              <Txt variant="small" color={Palette.textDim}>
+                İlerleme raporların bu adrese gönderilebilir.
+              </Txt>
               <NeonButton
                 label={savingParentEmail ? 'Kaydediliyor…' : 'Kaydet'}
                 color={Accent}
@@ -158,11 +229,6 @@ export default function Settings() {
                 secureTextEntry
               />
               <TextField value={newPassword} onChangeText={setNewPassword} placeholder="Yeni parola" secureTextEntry />
-              {passwordError ? (
-                <Txt variant="small" color={Palette.pink}>
-                  {passwordError}
-                </Txt>
-              ) : null}
               <NeonButton
                 label={savingPassword ? 'Kaydediliyor…' : 'Parolayı Güncelle'}
                 color={Accent}
@@ -172,6 +238,34 @@ export default function Settings() {
               />
             </View>
           ) : null}
+        </Card>
+      </View>
+
+      {/* Abonelik ve Plan */}
+      <View style={styles.section}>
+        <SectionLabel>Abonelik ve Plan</SectionLabel>
+        <Card style={styles.list}>
+          <SettingRow
+            icon={isPro ? 'sparkles' : 'ribbon-outline'}
+            label="Mevcut Plan"
+            trailing={isPro ? 'Koçum Pro' : 'Ücretsiz'}
+          />
+          <PressScale onPress={handleManageOrUpgradeSubscription}>
+            <SettingRow
+              icon="diamond-outline"
+              label={isPro ? 'Aboneliği Yönet' : "Koçum Pro'ya Geç"}
+              trailing={isPro ? 'Aktif' : 'Yükselt'}
+              chevron
+            />
+          </PressScale>
+          <PressScale onPress={handleRestore} disabled={restoring}>
+            <SettingRow
+              icon="refresh-outline"
+              label="Satın Alımları Geri Yükle"
+              trailing={restoring ? 'Kontrol ediliyor...' : undefined}
+              chevron
+            />
+          </PressScale>
         </Card>
       </View>
 
@@ -230,6 +324,18 @@ export default function Settings() {
               <SettingsSwitch value={prefs.haptics} onValueChange={(v) => togglePref('haptics', v)} />
             }
           />
+          {isExamYearStudent(student?.grade) && (
+            <SettingRow
+              icon="timer-outline"
+              label={isLgs ? 'LGS Sınav Sayacı' : 'YKS Sınav Sayacı'}
+              control={
+                <SettingsSwitch
+                  value={examCountdownEnabled}
+                  onValueChange={setExamCountdownEnabled}
+                />
+              }
+            />
+          )}
         </Card>
       </View>
 
@@ -249,10 +355,12 @@ export default function Settings() {
           <PressScale onPress={() => router.push('/data-disclosure')}>
             <SettingRow icon="reader-outline" label="Aydınlatma Metni" chevron />
           </PressScale>
-          <PressScale onPress={() => router.push('/diagnostics')}>
-            <SettingRow icon="bug-outline" label="Hata Kayıtları" chevron />
-          </PressScale>
-          <SettingRow icon="information-circle-outline" label="Sürüm" trailing="1.0.0" />
+          {__DEV__ ? (
+            <PressScale onPress={() => router.push('/diagnostics')}>
+              <SettingRow icon="bug-outline" label="Hata Kayıtları" chevron />
+            </PressScale>
+          ) : null}
+          <SettingRow icon="information-circle-outline" label="Sürüm" trailing="1.1.0" />
         </Card>
       </View>
 
@@ -269,7 +377,14 @@ export default function Settings() {
             router.replace('/login');
           }}
         />
-        <GhostButton label="Hesabı Sil" icon="trash-outline" color={Palette.text} full onPress={confirmDelete} />
+        <GhostButton
+          label={deleting ? 'Hesap Siliniyor…' : 'Hesabı Sil'}
+          icon="trash-outline"
+          color={Palette.text}
+          disabled={deleting}
+          full
+          onPress={confirmDelete}
+        />
       </View>
 
       <AppDialog

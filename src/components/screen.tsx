@@ -1,4 +1,4 @@
-import { StyleSheet, View, type ScrollViewProps, type ViewProps } from 'react-native';
+import { ScrollView, StyleSheet, View, type ScrollViewProps } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -19,15 +19,25 @@ import { Txt } from './ui';
 export function ScreenBackground({
   tint,
   pattern,
+  backgroundColor,
+  blobColor,
   children,
 }: {
   tint?: string;
   pattern?: boolean;
+  backgroundColor?: string;
+  blobColor?: string;
   children: React.ReactNode;
 }) {
   return (
-    <View style={styles.root}>
-      {pattern ? <PatternBackground color={tint ?? Accent} /> : null}
+    <View style={[styles.root, backgroundColor ? { backgroundColor } : null]}>
+      {pattern ? (
+        <PatternBackground
+          color={tint ?? Accent}
+          backgroundColor={backgroundColor}
+          blobColor={blobColor}
+        />
+      ) : null}
       {children}
     </View>
   );
@@ -37,55 +47,50 @@ export function ScreenBackground({
  * Kaydirilabilir ekran govdesi. Alt tab cubugunun altinda kalmayi onler.
  *
  * Android SDK 54'ten beri edge-to-edge zorunlu; bu modda `adjustResize`
- * pencereyi artik kucultmuyor, uygulama klavyenin altina ciziyor ve odaklanan
- * girdi klavyenin arkasinda kaliyordu. `KeyboardAwareScrollView` klavye
+ * pencereyi kucultmuyor, uygulama klavyenin altina ciziyor ve odaklanan
+ * girdi klavyenin arkasinda kalir. `KeyboardAwareScrollView` klavye
  * yuksekligini olcup icerigi yukari kaydiriyor — RN'in kendi
  * KeyboardAvoidingView'i bu modda ise yaramiyor.
  */
 export function Screen({
   tint,
   pattern,
+  keyboardAware = false,
   contentContainerStyle,
   children,
   ...rest
-}: ScrollViewProps & { tint?: string; pattern?: boolean }) {
+}: ScrollViewProps & { tint?: string; pattern?: boolean; keyboardAware?: boolean }) {
   const insets = useSafeAreaInsets();
+  const bottomPadding = Math.max(insets.bottom, 16) + 96;
+
+  const resolvedContentStyle = [
+    styles.content,
+    { paddingTop: insets.top + Space.md, paddingBottom: bottomPadding },
+    contentContainerStyle,
+  ];
 
   return (
     <ScreenBackground tint={tint} pattern={pattern}>
-      <KeyboardAwareScrollView
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        // Odaklanan girdi ile klavyenin ust kenari arasinda nefes payi.
-        bottomOffset={Space.xl}
-        contentContainerStyle={[
-          styles.content,
-          { paddingTop: insets.top + Space.md, paddingBottom: insets.bottom + 96 },
-          contentContainerStyle,
-        ]}
-        {...rest}
-      >
-        {children}
-      </KeyboardAwareScrollView>
-    </ScreenBackground>
-  );
-}
-
-/** Kaydirmayan ekranlar icin (kamera, oyun tahtasi). */
-export function FixedScreen({
-  tint,
-  pattern,
-  style,
-  children,
-  ...rest
-}: ViewProps & { tint?: string; pattern?: boolean }) {
-  const insets = useSafeAreaInsets();
-
-  return (
-    <ScreenBackground tint={tint} pattern={pattern}>
-      <View style={[styles.fixed, { paddingTop: insets.top, paddingBottom: insets.bottom }, style]} {...rest}>
-        {children}
-      </View>
+      {keyboardAware ? (
+        <KeyboardAwareScrollView
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          bottomOffset={Space.xl}
+          contentContainerStyle={resolvedContentStyle}
+          {...rest}
+        >
+          {children}
+        </KeyboardAwareScrollView>
+      ) : (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={resolvedContentStyle}
+          {...rest}
+        >
+          {children}
+        </ScrollView>
+      )}
     </ScreenBackground>
   );
 }
@@ -108,7 +113,13 @@ export function ScreenHeader({
   return (
     <View style={styles.header}>
       <View style={[styles.headerSide, styles.headerSideLeft]}>
-        {onBack ? <IconButton icon="chevron-back" onPress={onBack} /> : left}
+        {onBack ? (
+          <IconButton
+            icon="chevron-back"
+            onPress={onBack}
+            hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+          />
+        ) : left}
       </View>
       <View style={styles.headerText}>
         <Txt variant="title" center>
@@ -134,9 +145,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: Space.lg,
     gap: Space.lg,
   },
-  fixed: {
-    flex: 1,
-  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -150,6 +158,7 @@ const styles = StyleSheet.create({
     width: 40,
     minHeight: 40,
     justifyContent: 'center',
+    zIndex: 10,
   },
   headerSideLeft: {
     alignItems: 'flex-start',

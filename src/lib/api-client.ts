@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { fetch as expoFetch } from 'expo/fetch';
 import { File } from 'expo-file-system';
 
 /**
@@ -6,7 +7,22 @@ import { File } from 'expo-file-system';
  * icin derlenmis pakete gomulur — bu yuzden burada asla sunucu sirri
  * (DB baglantisi, JWT_SECRET, AWS anahtarlari) tutulmaz, sadece bu URL.
  */
-const BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? '';
+const BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? 'https://backend.kocumbenimapp.com';
+
+/** API'nin dondurdugu goreli medya yollarini HTTPS API adresine baglar. */
+export function apiMediaUrl(value: string): string {
+  if (!value) return '';
+  if (/^(data:|blob:|file:|ph:)/i.test(value)) return value;
+  // Dahili MinIO adresi gelirse (localhost:9000 vb.), mobil cihaz dogrudan baglanamaz
+  if (/^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?/i.test(value)) {
+    const questionsMatch = value.match(/\/questions\/(\d+)\/([a-zA-Z0-9_-]+)/);
+    if (questionsMatch) {
+      return `${BASE_URL.replace(/\/$/, '')}/questions/${questionsMatch[1]}/${questionsMatch[2]}`;
+    }
+  }
+  if (/^https?:/i.test(value)) return value;
+  return `${BASE_URL.replace(/\/$/, '')}/${value.replace(/^\//, '')}`;
+}
 
 const ACCESS_TOKEN_KEY = 'kocumbenim.auth.accessToken';
 const REFRESH_TOKEN_KEY = 'kocumbenim.auth.refreshToken';
@@ -16,6 +32,10 @@ export type Tokens = { accessToken: string; refreshToken: string | null };
 let accessToken: string | null = null;
 let refreshToken: string | null = null;
 let refreshPromise: Promise<boolean> | null = null;
+
+export function getAccessToken(): string | null {
+  return accessToken;
+}
 
 /** Uygulama acilisinda kayitli oturumu bellege yukler. */
 export async function loadStoredTokens(): Promise<{ accessToken: string | null; refreshToken: string | null }> {
@@ -117,7 +137,11 @@ async function doRefresh(): Promise<boolean> {
 
 type RequestOptions = {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
-  body?: unknown;
+  /**
+   * Govde ya da govdeyi GONDERIM ANINDA ureten fonksiyon. 401 sonrasi token yenilenip istek
+   * tekrarlandiginda govde yeniden uretilir; yenilenen refresh token'i gonderen uclar icin gerekli.
+   */
+  body?: unknown | (() => unknown);
   /** Bu istek kimlik dogrulama gerektirmiyorsa false (ornek: /auth/login). Varsayilan true. */
   auth?: boolean;
 };
@@ -130,7 +154,7 @@ async function doFetch(url: string, init: RequestInit): Promise<Response> {
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await expoFetch(url, { ...init, signal: controller.signal });
   } catch (err) {
     if (controller.signal.aborted) {
       throw new ApiError(
@@ -166,10 +190,12 @@ async function request<T>(path: string, options: RequestOptions = {}, retried = 
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (auth && accessToken) headers.Authorization = `Bearer ${accessToken}`;
 
+  const resolvedBody = typeof body === 'function' ? (body as () => unknown)() : body;
+
   const res = await doFetch(`${BASE_URL}${path}`, {
     method,
     headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: resolvedBody !== undefined ? JSON.stringify(resolvedBody) : undefined,
   });
 
   if (res.status === 401 && auth && !retried) {
@@ -206,10 +232,6 @@ type UploadFileOptions = {
  * dosyayi dogrudan FormData'ya koyabiliyoruz; boylece yukleme de diger tum
  * isteklerle ayni yoldan gecer: ayni `doFetch`, ayni Authorization basligi,
  * ayni zaman asimi ve ayni 401 -> refresh -> tekrar dene mantigi.
- *
- * Onceki surum native `File#upload` kullaniyordu; orada Authorization basligi
- * sunucuya ulasmiyordu ve backend her soru gonderiminde "Kimlik dogrulama
- * gerekli." (401) donuyordu.
  */
 async function uploadFile<T>(path: string, options: UploadFileOptions, retried = false): Promise<T> {
   const { fieldName, fileUri, fields, auth = true } = options;

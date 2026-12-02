@@ -1,17 +1,19 @@
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { AdBanner } from '@/components/ad-banner';
 import { IconButton, NeonButton, PressScale } from '@/components/button';
 import { MenuButton, NotificationBell } from '@/components/header-actions';
 import { Screen, ScreenHeader } from '@/components/screen';
 import { Card, EmptyState, IconBubble, ProgressBar, Segmented, Txt } from '@/components/ui';
 import { completeTask, getTasks } from '@/lib/api';
 import { formatShortDate } from '@/lib/date';
-import { useStudent } from '@/lib/session';
+import { useErrorDialog } from '@/lib/error-dialog';
+import { useSession, useStudent } from '@/lib/session';
 import type { Task } from '@/lib/types';
 import { categoryColor, categoryIcon, categoryLabel, taskGoal, taskGoalLabel, taskTopicLabel } from '@/lib/task-categories';
-import { Border, DetailAccent, Palette, Space } from '@/theme/tokens';
+import { Accent, Border, DetailAccent, Palette, Space, pillRadius } from '@/theme/tokens';
 
 type RangeKey = 'daily' | 'weekly' | 'monthly';
 
@@ -29,6 +31,8 @@ const API_RANGE: Record<RangeKey, 'day' | 'week' | 'month'> = {
 
 export default function Tasks() {
   useStudent();
+  const { refresh } = useSession();
+  const { showError } = useErrorDialog();
 
   const [range, setRange] = useState<RangeKey>('daily');
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -37,15 +41,16 @@ export default function Tasks() {
   const load = useCallback(async () => {
     try {
       setTasks(await getTasks(API_RANGE[range]));
-    } catch {
-      // Aglama hatasi ekrani bozmasin; liste bos gorunur.
+    } catch (err) {
+      showError(err, { title: 'Görevler yüklenemedi', code: 'TASKS_LOAD' });
     }
-  }, [range]);
+  }, [range, showError]);
 
   useFocusEffect(
     useCallback(() => {
       load();
-    }, [load])
+      refresh().catch(() => {});
+    }, [load, refresh])
   );
 
   const handleCompleted = useCallback((updated: Task) => {
@@ -57,7 +62,7 @@ export default function Tasks() {
   return (
     <Screen tint={Palette.green}>
       <ScreenHeader
-        title="Görevlerin"
+        title="Ödevlerim"
         subtitle={`${doneCount}/${tasks.length} tamamlandı`}
         left={<MenuButton />}
         right={<NotificationBell />}
@@ -68,8 +73,8 @@ export default function Tasks() {
       {tasks.length === 0 ? (
         <EmptyState
           icon="checkmark-done-outline"
-          title="Bu aralıkta görev yok"
-          subtitle="Yeni görevler atandığında burada göreceksin."
+          title="Bu aralıkta ödev yok"
+          subtitle="Koçum veya öğretmenin yeni ödev atadığında burada göreceksin."
           color={Palette.green}
         />
       ) : (
@@ -85,6 +90,8 @@ export default function Tasks() {
           ))}
         </View>
       )}
+
+      <AdBanner style={{ marginTop: Space.md, marginBottom: Space.xl }} />
     </Screen>
   );
 }
@@ -100,22 +107,28 @@ function TaskCard({
   onToggle: () => void;
   onCompleted: (task: Task) => void;
 }) {
+  const router = useRouter();
+  const { showError } = useErrorDialog();
   const completed = task.completedAt !== null;
   const progress = task.target === 0 ? 0 : task.done / task.target;
   const catColor = categoryColor(task.category);
   const goal = taskGoal(task);
   const topicLabel = taskTopicLabel(task);
+  const isAiTask = String(task.createdBy) === 'ai';
+  const isFocusTask = task.category === 'focus' || goal === 'minutes';
 
+  const { refresh } = useSession();
   const [completing, setCompleting] = useState(false);
   const [correct, setCorrect] = useState(task.target);
   const [wrong, setWrong] = useState(0);
   const [busy, setBusy] = useState(false);
 
   const startCompleting = useCallback(() => {
+    if (isFocusTask) return;
     setCorrect(task.target);
     setWrong(0);
     setCompleting(true);
-  }, [task.target]);
+  }, [task.target, isFocusTask]);
 
   // Dogru + yanlis hedefi asamaz: biri artinca gerekirse digeri azalir, kalan sorular bos sayilir.
   const changeCorrect = useCallback(
@@ -134,18 +147,20 @@ function TaskCard({
   );
 
   const submit = useCallback(async () => {
+    if (isFocusTask) return;
     setBusy(true);
     try {
       // Dogru/yanlis yalnizca soru hedefli gorevlerde sorulur; konu ve odak gorevlerinde 0 gider.
       const updated = goal === 'questions' ? await completeTask(task.id, correct, wrong) : await completeTask(task.id, 0, 0);
       onCompleted(updated);
       setCompleting(false);
-    } catch {
-      // Aglama hatasi karti bozmasin; kullanici tekrar deneyebilir.
+      await refresh().catch(() => {});
+    } catch (err) {
+      showError(err, { title: 'Görev tamamlanamadı', code: 'TASK_COMPLETE' });
     } finally {
       setBusy(false);
     }
-  }, [task.id, goal, correct, wrong, onCompleted]);
+  }, [task.id, goal, isFocusTask, correct, wrong, onCompleted, refresh, showError]);
 
   return (
     <PressScale onPress={onToggle} scaleTo={0.99}>
@@ -157,9 +172,18 @@ function TaskCard({
             size={40}
           />
           <View style={styles.flex}>
-            <Txt variant="bodyStrong" numberOfLines={1}>
-              {task.title}
-            </Txt>
+            <View style={styles.titleLine}>
+              <Txt variant="bodyStrong" numberOfLines={1} style={styles.flex}>
+                {task.title}
+              </Txt>
+              {isAiTask ? (
+                <View style={styles.aiBadge}>
+                  <Txt variant="tiny" color={Accent}>
+                    Koçum
+                  </Txt>
+                </View>
+              ) : null}
+            </View>
             {topicLabel ? (
               <Txt variant="tiny" color={Palette.textDim} numberOfLines={1}>
                 {topicLabel}
@@ -204,7 +228,32 @@ function TaskCard({
             )}
 
             {!completed && !completing && (
-              <NeonButton label="Görevi Tamamla" icon="checkmark" color={Palette.green} onPress={startCompleting} full />
+              <View style={styles.actionButtons}>
+                {isFocusTask ? (
+                  <View style={styles.focusTaskWrap}>
+                    <NeonButton
+                      label={`Pomodoro'yu Başlat (${task.durationMinutes || 25} dk)`}
+                      icon="timer-outline"
+                      color={Palette.orange}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/focus',
+                          params: {
+                            seconds: String((task.durationMinutes || 25) * 60),
+                            taskId: String(task.id),
+                          },
+                        })
+                      }
+                      full
+                    />
+                    <Txt variant="tiny" color={Palette.textDim} center>
+                      Bu görev Pomodoro odaklanma seansı bittiğinde otomatik olarak tamamlanır.
+                    </Txt>
+                  </View>
+                ) : (
+                  <NeonButton label="Ödevi Tamamla" icon="checkmark" color={Palette.green} onPress={startCompleting} full />
+                )}
+              </View>
             )}
 
             {!completed && completing && goal === 'questions' && (
@@ -223,12 +272,10 @@ function TaskCard({
               </View>
             )}
 
-            {!completed && completing && goal !== 'questions' && (
+            {!completed && completing && goal !== 'questions' && !isFocusTask && (
               <View style={styles.completeForm}>
                 <Txt variant="small" color={Palette.textDim}>
-                  {goal === 'minutes'
-                    ? `${task.durationMinutes} dakikalık çalışmanı tamamladın mı?`
-                    : 'Bu konuyu çalışmayı tamamladın mı?'}
+                  Bu konuyu çalışmayı tamamladın mı?
                 </Txt>
                 <NeonButton label={busy ? 'Kaydediliyor…' : 'Evet, Bitir'} color={Palette.green} disabled={busy} onPress={submit} full />
               </View>
@@ -298,6 +345,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Space.md,
+  },
+  titleLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space.xs,
+  },
+  aiBadge: {
+    backgroundColor: Palette.surfaceHi,
+    borderWidth: Border.thin,
+    borderColor: Palette.border,
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+    borderRadius: pillRadius(18),
+  },
+  actionButtons: {
+    gap: Space.xs,
+  },
+  focusTaskWrap: {
+    gap: Space.xs,
   },
   details: {
     gap: Space.sm,

@@ -40,13 +40,43 @@ async function ensureAndroidChannel(
 ): Promise<void> {
   if (Platform.OS !== 'android') return;
 
-  await Notifications.setNotificationChannelAsync('default', {
-    name: 'Genel',
-    // Gorev atamasi ekranda banner olarak gorunmeli; DEFAULT sessiz kalabiliyor.
-    importance: Notifications.AndroidImportance.HIGH,
-    vibrationPattern: [0, 250, 250, 250],
-    lightColor: DetailAccent,
-  });
+  await Promise.all([
+    Notifications.setNotificationChannelAsync('default', {
+      name: 'Genel',
+      importance: Notifications.AndroidImportance.HIGH,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: DetailAccent,
+    }),
+    Notifications.setNotificationChannelAsync('study_reminders', {
+      name: 'Çalışma ve Odak Hatırlatıcıları',
+      importance: Notifications.AndroidImportance.HIGH,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: DetailAccent,
+    }),
+    Notifications.setNotificationChannelAsync('tasks_homework', {
+      name: 'Ödev ve Görevler',
+      importance: Notifications.AndroidImportance.HIGH,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: DetailAccent,
+    }),
+    Notifications.setNotificationChannelAsync('questions_academic', {
+      name: 'Soru Çözümleri',
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 300, 200, 300],
+      lightColor: DetailAccent,
+    }),
+    Notifications.setNotificationChannelAsync('lessons_live', {
+      name: 'Birebir Dersler',
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 350, 250, 350],
+      lightColor: DetailAccent,
+    }),
+    Notifications.setNotificationChannelAsync('streak_motivation', {
+      name: 'Gelişim ve İlerleme',
+      importance: Notifications.AndroidImportance.DEFAULT,
+      lightColor: DetailAccent,
+    }),
+  ]);
 }
 
 export async function registerForPushNotifications(): Promise<void> {
@@ -60,7 +90,7 @@ export async function registerForPushNotifications(): Promise<void> {
         shouldShowBanner: true,
         shouldShowList: true,
         shouldPlaySound: true,
-        shouldSetBadge: false,
+        shouldSetBadge: true,
       }),
     });
 
@@ -69,7 +99,13 @@ export async function registerForPushNotifications(): Promise<void> {
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;
     if (existingStatus !== 'granted') {
-      const { status } = await Notifications.requestPermissionsAsync();
+      const { status } = await Notifications.requestPermissionsAsync({
+        ios: {
+          allowAlert: true,
+          allowBadge: true,
+          allowSound: true,
+        },
+      });
       finalStatus = status;
     }
     if (finalStatus !== 'granted') {
@@ -77,21 +113,42 @@ export async function registerForPushNotifications(): Promise<void> {
       return;
     }
 
-    // expo-notifications native cihaz tokeni Android'de FCM, iOS'ta APNs tokenidir.
-    // Backend dogrudan FCM kullandigi icin ham APNs tokenini Firebase'e kaydetme.
-    if (Platform.OS !== 'android') {
-      logHandledError(
-        'PUSH_UNSUPPORTED_PLATFORM',
-        'Dogrudan FCM token kaydi su anda yalnizca Android icin yapilandirildi.'
-      );
-      return;
+    const Constants = (await import('expo-constants')).default;
+    const easProjectId =
+      Constants.expoConfig?.extra?.eas?.projectId ?? '1f34a333-ba28-496b-9b22-cc93db101e58';
+
+    let pushToken: string | null = null;
+    if (Platform.OS === 'ios') {
+      try {
+        const tokenResponse = await Notifications.getExpoPushTokenAsync({
+          projectId: easProjectId,
+        });
+        pushToken = tokenResponse.data;
+      } catch (expoErr) {
+        logHandledError('PUSH_EXPO_TOKEN_FAILED', expoErr);
+        const tokenResponse = await Notifications.getDevicePushTokenAsync();
+        if (typeof tokenResponse.data === 'string') {
+          pushToken = tokenResponse.data;
+        }
+      }
+    } else {
+      try {
+        const tokenResponse = await Notifications.getDevicePushTokenAsync();
+        if (typeof tokenResponse.data === 'string') {
+          pushToken = tokenResponse.data;
+        }
+      } catch {
+        const tokenResponse = await Notifications.getExpoPushTokenAsync({
+          projectId: easProjectId,
+        });
+        pushToken = tokenResponse.data;
+      }
     }
 
-    const tokenResponse = await Notifications.getDevicePushTokenAsync();
-    if (typeof tokenResponse.data !== 'string') {
-      throw new Error('FCM cihaz tokeni beklenen string biciminde degil.');
+    if (!pushToken || typeof pushToken !== 'string') {
+      throw new Error('Cihaz tokeni beklenen string biçiminde değil.');
     }
-    await registerPushToken(tokenResponse.data);
+    await registerPushToken(pushToken);
   } catch (err) {
     // Push kaydi en iyi caba niteligindedir; basarisiz olursa bildirimler
     // ekran-ici listede gorunmeye devam eder. Yine de sebebi kayit altina al.
@@ -129,7 +186,10 @@ export function useNotificationRouting(): void {
       handledResponses.add(key);
 
       const data = (response.notification.request.content.data ?? {}) as PushPayload;
-      router.push(hrefForPush(data));
+      const target = hrefForPush(data);
+      setTimeout(() => {
+        router.push(target);
+      }, 100);
     };
 
     (async () => {

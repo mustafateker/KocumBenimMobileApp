@@ -1,44 +1,49 @@
 import { Ionicons } from '@expo/vector-icons';
 import {
   StyleSheet,
-  Text,
   TextInput,
   View,
   type StyleProp,
   type TextInputProps,
-  type TextProps,
   type ViewProps,
   type ViewStyle,
 } from 'react-native';
 
-import { Accent, Border, DetailAccent, Font, OnColor, Palette, Radius, Space, Type, pillRadius, softOf } from '@/theme/tokens';
+import {
+  Accent,
+  Border,
+  DetailAccent,
+  Elevation,
+  Font,
+  OnColor,
+  OnboardingPalette,
+  Palette,
+  Radius,
+  Space,
+  pillRadius,
+  softOf,
+} from '@/theme/tokens';
 
 import { PressScale } from './button';
+import {
+  Typography,
+  Txt,
+  type TypographyColor,
+  type TypographyProps,
+  type TypographyVariant,
+} from './typography';
 
-/* ----------------------------------- yazi ---------------------------------- */
-
-type TxtVariant = keyof typeof Type;
-
-export function Txt({
-  variant = 'body',
-  color = Palette.text,
-  center,
-  style,
-  ...rest
-}: TextProps & { variant?: TxtVariant; color?: string; center?: boolean }) {
-  return (
-    <Text
-      style={[Type[variant], { color }, center && styles.center, style]}
-      {...rest}
-    />
-  );
-}
-
-/* ----------------------------------- kart ---------------------------------- */
+export {
+  Typography,
+  Txt,
+  type TypographyColor,
+  type TypographyProps,
+  type TypographyVariant,
+};
 
 export function Card({
   style,
-  accent,
+  accent: _accent,
   children,
   ...rest
 }: ViewProps & { accent?: string }) {
@@ -46,7 +51,6 @@ export function Card({
     <View
       style={[
         styles.card,
-        accent ? { borderLeftColor: accent, borderLeftWidth: 3 } : null,
         style,
       ]}
       {...rest}
@@ -55,23 +59,6 @@ export function Card({
     </View>
   );
 }
-
-/** Ust kenarinda ince renkli bir seritle vurgulanan kart. */
-export function AccentCard({
-  accent,
-  style,
-  children,
-  ...rest
-}: ViewProps & { accent: string }) {
-  return (
-    <View style={[styles.card, styles.accentCard, style]} {...rest}>
-      <View style={[styles.accentStripe, { backgroundColor: accent }]} />
-      {children}
-    </View>
-  );
-}
-
-/* --------------------------------- rozetler -------------------------------- */
 
 export function Pill({
   label,
@@ -124,8 +111,6 @@ export function IconBubble({
   );
 }
 
-/* -------------------------------- ilerleme --------------------------------- */
-
 export function ProgressBar({
   progress,
   color = Accent,
@@ -146,12 +131,10 @@ export function ProgressBar({
   );
 }
 
-/* --------------------------------- sekmeler --------------------------------- */
-
 /** Sekme secicinin kutu yuksekligi — kose yaricapi bundan turetilir. */
 const SEGMENT_HEIGHT = 38;
 
-/** Kapsul icinde yer degistiren sekme secici — Gorevlerim, Liderlik Tablosu. */
+/** Kapsul icinde yer degistiren sekme secici — Gorevlerim. */
 export function Segmented<T extends string>({
   options,
   value,
@@ -181,32 +164,32 @@ export function Segmented<T extends string>({
   );
 }
 
-/* --------------------------------- girdiler --------------------------------- */
-
 /** Formlarda kullanilan ortak metin girisi — auth ve onboarding ekranlarinda. */
 export function TextField({
   style,
   multiline,
   error,
+  tone = 'default',
   ...rest
-}: TextInputProps & { error?: boolean }) {
+}: TextInputProps & { error?: boolean; tone?: 'default' | 'onboarding' }) {
+  const onboarding = tone === 'onboarding';
+
   return (
     <TextInput
-      placeholderTextColor={Palette.textFaint}
+      placeholderTextColor={onboarding ? OnboardingPalette.textFaint : Palette.textFaint}
       autoCapitalize="none"
       multiline={multiline}
       style={[
         styles.field,
+        onboarding && styles.fieldOnboarding,
         multiline && styles.fieldMultiline,
-        error && styles.fieldError,
+        error && (onboarding ? styles.fieldErrorOnboarding : styles.fieldError),
         style,
       ]}
       {...rest}
     />
   );
 }
-
-/* ------------------------------- bos durumlar ------------------------------ */
 
 export function EmptyState({
   icon,
@@ -234,10 +217,6 @@ export function EmptyState({
   );
 }
 
-export function Divider({ style }: { style?: StyleProp<ViewStyle> }) {
-  return <View style={[styles.divider, style]} />;
-}
-
 /** Basliklarda kullanilan bolum etiketi. */
 export function SectionLabel({ children, color = Palette.textFaint }: { children: string; color?: string }) {
   return (
@@ -248,24 +227,13 @@ export function SectionLabel({ children, color = Palette.textFaint }: { children
 }
 
 const styles = StyleSheet.create({
-  center: { textAlign: 'center' },
   card: {
     backgroundColor: Palette.surface,
     borderRadius: Radius.lg,
     borderWidth: Border.thin,
     borderColor: Palette.border,
     padding: Space.lg,
-  },
-  accentCard: {
-    overflow: 'hidden',
-    paddingTop: Space.lg + 3,
-  },
-  accentStripe: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 3,
+    ...Elevation.card,
   },
   pill: {
     flexDirection: 'row',
@@ -294,10 +262,6 @@ const styles = StyleSheet.create({
     paddingVertical: Space.huge,
     paddingHorizontal: Space.xl,
   },
-  divider: {
-    height: 1,
-    backgroundColor: Palette.border,
-  },
   sectionLabel: {
     letterSpacing: 1.2,
   },
@@ -306,7 +270,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     borderWidth: Border.thin,
     borderColor: Palette.border,
-    backgroundColor: Palette.bg,
+    backgroundColor: Palette.surface,
     paddingHorizontal: Space.lg,
     color: Palette.text,
     fontFamily: Font.regular,
@@ -319,8 +283,20 @@ const styles = StyleSheet.create({
     paddingBottom: Space.md,
     textAlignVertical: 'top',
   },
+  fieldOnboarding: {
+    height: 56,
+    borderRadius: 18,
+    borderColor: OnboardingPalette.border,
+    backgroundColor: OnboardingPalette.surface,
+    color: OnboardingPalette.text,
+    fontFamily: Font.medium,
+    fontSize: 15,
+  },
   fieldError: {
     borderColor: Palette.pink,
+  },
+  fieldErrorOnboarding: {
+    borderColor: OnboardingPalette.accent,
   },
   flex: { flex: 1 },
   segmented: {

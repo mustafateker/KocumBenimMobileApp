@@ -2,22 +2,31 @@
   "expo": {
     "name": "Kocum Benim",
     "slug": "KocumBenimMobileApp",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
+    "backgroundColor": "#FDE8D0",
+    "primaryColor": "#B94718",
     "scheme": "kocumbenimmobileapp",
     "userInterfaceStyle": "light",
     "android": {
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
-        "backgroundColor": "#F5EFF1",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "backgroundColor": "#FDE8D0",
+        "foregroundImage": "./assets/images/android-icon-foreground.png"
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.triworkster.kocumbenimmobileapp",
       "permissions": [
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.VIBRATE",
+        "com.google.android.gms.permission.AD_ID"
+      ],
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
       ]
     },
     "web": {
@@ -37,9 +46,10 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#F5EFF1",
+          "backgroundColor": "#FDE8D0",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 288
+          "imageWidth": 320,
+          "resizeMode": "contain"
         }
       ],
       "expo-sharing",
@@ -48,24 +58,150 @@
         "expo-camera",
         {
           "cameraPermission": "Takıldığın soruyu fotoğraflayabilmen için kameraya erişmemiz gerekiyor.",
+          "microphonePermission": false,
           "recordAudioAndroid": false
         }
       ],
       [
         "expo-notifications",
         {
-          "icon": "./assets/images/android-icon-monochrome.png",
-          "color": "#FBAE75",
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#8A4A27",
           "defaultChannel": "default"
         }
-      ]
+      ],
+      "expo-web-browser",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "extraProguardRules": "-keep class com.swmansion.reanimated.** { *; }\n-keep class com.swmansion.worklets.** { *; }\n-keep class com.facebook.react.turbomodule.** { *; }\n-keep class com.reactnativegooglesignin.** { *; }\n-keep class com.google.android.gms.auth.** { *; }\n-keep class com.google.android.gms.common.** { *; }\n-keep class com.revenuecat.purchases.** { *; }\n-keep class com.android.billingclient.** { *; }\n-keep class io.invertase.googlemobileads.** { *; }\n-keep class com.google.android.gms.ads.** { *; }\n-dontwarn com.google.errorprone.annotations.**"
+          },
+          "ios": {
+            "usePrecompiledModules": false
+          }
+        }
+      ],
+      [
+        "./plugins/with-notification-large-icon",
+        {
+          "icon": "./assets/images/notification-large-icon.png"
+        }
+      ],
+      "./plugins/with-hardware-features",
+      [
+        "react-native-google-mobile-ads",
+        {
+          "androidAppId": "ca-app-pub-4455914992803909~9402275815",
+          "iosAppId": "ca-app-pub-4455914992803909~6345051417"
+        }
+      ],
+      [
+        "@react-native-google-signin/google-signin",
+        {
+          "iosUrlScheme": "com.googleusercontent.apps.437940693097-avtqiuecbkmvg75je3k1cohm5bo1s1ss"
+        }
+      ],
+      "expo-apple-authentication"
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
     },
     "ios": {
-      "bundleIdentifier": "com.triworkster.kocumbenimmobileapp"
-    }
+      "bundleIdentifier": "com.triworkster.kocumbenim",
+      "appleTeamId": "3RRAH7Q65B",
+      "usesAppleSignIn": true,
+      "googleServicesFile": "./GoogleService-Info.plist",
+      "buildNumber": "1",
+      "supportsTablet": true,
+      "entitlements": {
+        "aps-environment": "production"
+      },
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "remote-notification"
+        ],
+        "CFBundleDisplayName": "Koçum Benim",
+        "GADApplicationIdentifier": "ca-app-pub-4455914992803909~6345051417",
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSCameraUsageDescription": "Takıldığın soru ve ödevlerin fotoğrafını çekip koçuna gönderebilmen için kameraya erişim izni gereklidir.",
+        "NSPhotoLibraryUsageDescription": "Takıldığın soruları galerinden seçip sisteme yükleyebilmen için fotoğraf arşivine erişim izni gereklidir.",
+        "NSPhotoLibraryAddUsageDescription": "Çözülen soruları ve çalışma notlarını cihazına kaydedebilmen için fotoğraf arşivine kayıt izni gereklidir.",
+        "SKAdNetworkItems": [
+          {
+            "SKAdNetworkIdentifier": "cstr6suwn9.skadnetwork"
+          },
+          {
+            "SKAdNetworkIdentifier": "4fzdc2evr5.skadnetwork"
+          },
+          {
+            "SKAdNetworkIdentifier": "2fnua5tdw4.skadnetwork"
+          },
+          {
+            "SKAdNetworkIdentifier": "ydx93a7ass.skadnetwork"
+          },
+          {
+            "SKAdNetworkIdentifier": "p78axxw29g.skadnetwork"
+          },
+          {
+            "SKAdNetworkIdentifier": "v72qych544.skadnetwork"
+          },
+          {
+            "SKAdNetworkIdentifier": "6xzpu9s2p8.skadnetwork"
+          },
+          {
+            "SKAdNetworkIdentifier": "mlmmfzh3r3.skadnetwork"
+          },
+          {
+            "SKAdNetworkIdentifier": "c6kgnb5573.skadnetwork"
+          },
+          {
+            "SKAdNetworkIdentifier": "9t245vhm4d.skadnetwork"
+          },
+          {
+            "SKAdNetworkIdentifier": "hs6bdukanm.skadnetwork"
+          },
+          {
+            "SKAdNetworkIdentifier": "prcb7njmu6.skadnetwork"
+          },
+          {
+            "SKAdNetworkIdentifier": "m81dbw4266.skadnetwork"
+          },
+          {
+            "SKAdNetworkIdentifier": "9rd848q2bz.skadnetwork"
+          }
+        ],
+        "UIApplicationSceneManifest": {
+          "UIApplicationSupportsMultipleScenes": false,
+          "UISceneConfigurations": {
+            "UIWindowSceneSessionRoleApplication": [
+              {
+                "UISceneConfigurationName": "Default Configuration",
+                "UISceneDelegateClassName": "$(PRODUCT_MODULE_NAME).SceneDelegate"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "extra": {
+      "router": {
+        "headers": {
+          "Cross-Origin-Embedder-Policy": "credentialless",
+          "Cross-Origin-Opener-Policy": "same-origin"
+        }
+      },
+      "eas": {
+        "projectId": "1f34a333-ba28-496b-9b22-cc93db101e58"
+      }
+    },
+    "owner": "triworkster"
+  },
+  "react-native-google-mobile-ads": {
+    "android_app_id": "ca-app-pub-4455914992803909~9402275815",
+    "ios_app_id": "ca-app-pub-4455914992803909~6345051417"
   }
 }
