@@ -1,9 +1,12 @@
 import { Redirect, Tabs } from 'expo-router';
+import { useEffect } from 'react';
 
 import { AppErrorBoundary } from '@/components/app-error-boundary';
 import { PlayReviewPrompt } from '@/components/play-review-prompt';
 import { RaccoonIcon } from '@/components/raccoon-icon';
 import { TabBar, type TabBarState, type TabMeta } from '@/components/tab-bar';
+import { clearStaleFocusPlanAlertsOnce } from '@/features/focus/plan-notifications';
+import { useProfileQuestionPrompt } from '@/features/onboarding/use-profile-question-prompt';
 import { HamburgerMenuProvider } from '@/lib/hamburger-menu-context';
 import { useNotificationRouting } from '@/lib/push-notifications';
 import { useSession } from '@/lib/session';
@@ -41,6 +44,13 @@ export default function StudentLayout() {
  */
 function StudentTabs() {
   useNotificationRouting();
+  // Kayıtta sorulmayan profil sorularını uygulama açıldıkça birer birer sorar.
+  useProfileQuestionPrompt();
+
+  // Uygulama yarıda kalmış bir odak planıyla kapatıldıysa onun bildirimleri çalmasın.
+  useEffect(() => {
+    clearStaleFocusPlanAlertsOnce();
+  }, []);
 
   return (
     <HamburgerMenuProvider>

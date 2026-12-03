@@ -25,6 +25,7 @@ import type {
   OnboardingInput,
   Preferences,
   PrivateLesson,
+  ProfileEditInput,
   Question,
   Student,
   StudentStats,
@@ -90,7 +91,7 @@ export async function patchMe(input: {
   nickname?: string;
   parentEmail?: string | null;
   curriculumProgress?: CurriculumProgressMap;
-}) {
+} & ProfileEditInput) {
   if (input.curriculumProgress) {
     await saveLocalCurriculumProgress(input.curriculumProgress);
   }
@@ -189,12 +190,18 @@ export function logFocusSession(input: {
   actualSec: number;
   startedAt: string;
   taskId?: number;
+  /** Çalışma Planım kalemi (cihazdaki kimlik); aynı planın oturumları sunucuda birlikte sayılır. */
+  planItemId?: string;
+  /** Planın son oturumu süresi dolana kadar tamamlandı: sunucu küçük bir plan bonusu verir. */
+  planCompleted?: boolean;
 }) {
   return api.post<{
     minutes: number;
     xp: number;
     streak: number;
     completedTaskId?: number | null;
+    /** Plan tamamlandıysa verilen bonus XP (eski sunucuda gelmez). */
+    planXp?: number;
   }>('/focus-sessions', input);
 }
 

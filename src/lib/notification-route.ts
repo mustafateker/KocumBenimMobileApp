@@ -10,6 +10,16 @@ import type { AppNotification, NotificationType } from './types';
  * kullanilir — kullanici iki yerde de ayni yere dussun.
  */
 
+/**
+ * Cok oturumlu odak planinin cihazda kurulan "oturum bitti / mola bitti"
+ * bildirimi. Dokununca hicbir yere yonlendirilmez: uygulama one gelir ve
+ * zaten acik olan sayac ekrani gorunur.
+ */
+export const FOCUS_PLAN_NOTIFICATION_TYPE = 'focus_plan';
+
+/** Çalışma planı hatırlatması (sabah özeti, akşam "aksatma"): dokununca Çalışma Planım açılır. */
+export const STUDY_PLAN_NOTIFICATION_TYPE = 'study_plan_reminder';
+
 /** Sunucunun push `data` alaninda gonderdigi govde (bkz. backend notifications/service.py). */
 export type PushPayload = {
   type?: string;
@@ -33,6 +43,7 @@ const ROUTES: Record<string, Href> = {
   pomodoro_reminder: '/student',
   mock_exam_reminder: '/mock-exams',
   curriculum_reminder: '/subjects',
+  [STUDY_PLAN_NOTIFICATION_TYPE]: '/study-plan',
 };
 
 function isKnownType(type: string | undefined): type is NotificationType {

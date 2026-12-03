@@ -4,20 +4,42 @@ import { NavigationBar } from 'expo-navigation-bar';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Haptics from 'expo-haptics';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Platform,
+  Pressable,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppDialog } from '@/components/app-dialog';
 import { PressScale } from '@/components/button';
 import { FocusRing } from '@/components/focus-ring';
 import { Txt } from '@/components/ui';
+import { PHASE_COLOR } from '@/features/focus/focus-pipeline';
+import { PipelineSheet, pipelineSheetCollapsedHeight } from '@/features/focus/pipeline-sheet';
+import {
+  buildFocusPhases,
+  formatPhaseDuration,
+  parseFocusPlan,
+  phaseTitle,
+  type FocusPhase,
+  type FocusPlan,
+} from '@/features/focus/plan';
+import { useFocusPlan, type FocusPlanFinishReason, type PlanSessionInfo } from '@/features/focus/use-focus-plan';
+import { syncStudyPlanReminders } from '@/features/study-plan/plan-reminders';
 import { trackEvent } from '@/lib/analytics';
 import { completeTask, logFocusSession } from '@/lib/api';
 import { ApiError } from '@/lib/api-client';
 import { clockFormat } from '@/lib/date';
 import { useErrorDialog } from '@/lib/error-dialog';
 import { useSession, useStudent } from '@/lib/session';
+import { updateStudyPlanItem, type StudyPlanItem } from '@/lib/study-plan';
 import { useSubscription } from '@/lib/subscription';
 import { showInterstitialIfEligible } from '@/lib/ads';
 import { useFocusTimer } from '@/lib/use-focus-timer';
@@ -30,25 +52,47 @@ import { Accent, Border, DetailAccent, OnColor, Palette, Radius, Space, Type, pi
  *
  * Calisma suresince ekranda dikkat dagitici hicbir sey yok; durum cubugu ve
  * Android gezinme cubugu gizlenir, ekran uyumaz.
+ *
+ * `sessions` 1'den buyukse cok oturumlu plan acilir (or. 3 × 60 dk, aralarda
+ * 10 dk mola): ustte su anki oturum, ortada sure, altta asagidan yukari
+ * suruklenen oturum akisi. Calisma Planim'dan acilan plan (`planItemId`) tek
+ * oturumlu olsa da bu akisla calisir; ilerlemesi plana yazilir. Ikisi de
+ * gelmezse (Gorevlerim, ana sayfa) tek oturumlu eski akis aynen calisir.
  */
 export default function Focus() {
+  const { seconds, taskId, sessions, breakSec, durations, labels, planItemId, title } = useLocalSearchParams<{
+    seconds?: string;
+    taskId?: string;
+    sessions?: string;
+    breakSec?: string;
+    /** Oturumlar farkli uzunluktaysa (LGS denemesi) saniyeler: "4500,4800". */
+    durations?: string;
+    /** Oturum adlari: "Sozel Bolum|Sayisal Bolum". */
+    labels?: string;
+    /** Calisma Planim kalemi. */
+    planItemId?: string;
+    /** Planin basligi: "Matematik · Turev", "TYT Denemesi". */
+    title?: string;
+  }>();
+  const plan = useMemo(
+    () => parseFocusPlan({ seconds, sessions, breakSec, durations, labels }),
+    [seconds, sessions, breakSec, durations, labels]
+  );
+  const planItem = planItemId ? planItemId.slice(0, 64) : undefined;
+  const planTitle = title?.trim().slice(0, 80) || undefined;
+
+  if (plan.sessions > 1 || planItem) {
+    return <PlanFocus plan={plan} taskId={taskId} planItemId={planItem} title={planTitle} />;
+  }
+  return <SingleFocus seconds={seconds} taskId={taskId} />;
+}
+
+/** Sonuc ekranindan cikis: uygunsa gecis reklami, sonra bir onceki ekran. */
+function useExitWithAd() {
   const router = useRouter();
-  useStudent();
-  const { refresh } = useSession();
   const { isPro } = useSubscription();
-  const { showError } = useErrorDialog();
 
-  const { seconds, taskId } = useLocalSearchParams<{ seconds?: string; taskId?: string }>();
-  const plannedSec = Math.max(60, Number(seconds) || 25 * 60);
-
-  const [result, setResult] = useState<{ minutes: number; xp: number; completedTaskId?: number | null } | null>(null);
-  const [discarded, setDiscarded] = useState(false);
-  const [endDialogOpen, setEndDialogOpen] = useState(false);
-  const startedRef = useRef(false);
-
-  useKeepAwake();
-
-  const handleExitWithAd = useCallback(async () => {
+  return useCallback(async () => {
     try {
       await showInterstitialIfEligible('pomodoro_exit', isPro);
     } catch {}
@@ -60,6 +104,24 @@ export default function Focus() {
       }
     }, 150);
   }, [isPro, router]);
+}
+
+function SingleFocus({ seconds, taskId }: { seconds?: string; taskId?: string }) {
+  useStudent();
+  const { refresh } = useSession();
+  const { isPro } = useSubscription();
+  const { showError } = useErrorDialog();
+
+  const plannedSec = Math.max(60, Number(seconds) || 25 * 60);
+
+  const [result, setResult] = useState<{ minutes: number; xp: number; completedTaskId?: number | null } | null>(null);
+  const [discarded, setDiscarded] = useState(false);
+  const [endDialogOpen, setEndDialogOpen] = useState(false);
+  const startedRef = useRef(false);
+
+  useKeepAwake();
+
+  const handleExitWithAd = useExitWithAd();
 
   const handleComplete = useCallback(
     async (info: { plannedSec: number; actualSec: number; startedAt: string }) => {
@@ -217,8 +279,386 @@ export default function Focus() {
   );
 }
 
+type PlanSummary = {
+  minutes: number;
+  xp: number;
+  /** Calisma plani tamamlandiginda sunucunun verdigi kucuk bonus. */
+  planXp: number;
+  sessions: number;
+  taskCompleted: boolean;
+  planCompleted: boolean;
+};
+type IconName = React.ComponentProps<typeof Ionicons>['name'];
+
+/** Koyu odak zemininde ikincil metin. */
+const FocusTextDim = 'rgba(248, 246, 244, 0.66)';
+
+/**
+ * Cok oturumlu odak plani. Ustte su anki oturum (ya da mola), ortada isleyen
+ * sure, altta asagidan yukari suruklenen "1. Oturum → Mola → 2. Oturum" akisi.
+ * Her oturum bittiginde ayri kaydedilir (XP, seri); sonuc ekrani planin
+ * sonunda toplami gosterir.
+ *
+ * Calisma Planim'dan acildiysa (`planItemId`) odak suresi plana islenir, plan
+ * sonuna kadar bitince "tamamlandi" olarak isaretlenir ve sunucuya plan
+ * bonusu icin bildirilir.
+ */
+function PlanFocus({
+  plan,
+  taskId,
+  planItemId,
+  title,
+}: {
+  plan: FocusPlan;
+  taskId?: string;
+  planItemId?: string;
+  title?: string;
+}) {
+  const student = useStudent();
+  const studentId = student.id;
+  const { refresh } = useSession();
+  const { isPro } = useSubscription();
+  const { showError } = useErrorDialog();
+  const handleExitWithAd = useExitWithAd();
+  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+
+  const phases = useMemo(() => buildFocusPhases(plan), [plan]);
+  const parsedTaskId = taskId ? Number(taskId) : undefined;
+
+  const [summary, setSummary] = useState<PlanSummary | null>(null);
+  const [discarded, setDiscarded] = useState(false);
+  const [endDialogOpen, setEndDialogOpen] = useState(false);
+  const startedRef = useRef(false);
+  /** Plan boyunca sunucuya kaydedilen oturumlarin toplami. */
+  const savedRef = useRef<PlanSummary>({
+    minutes: 0,
+    xp: 0,
+    planXp: 0,
+    sessions: 0,
+    taskCompleted: false,
+    planCompleted: false,
+  });
+  /**
+   * Kayit ve plan guncellemeleri sirayla isler: arka plandan donunce birden
+   * cok oturum ayni anda biterse sunucu da onlari sirayla alir (plan bonusu
+   * son oturumda onceki oturumlarin suresini de sayar). Sonuc ekrani bu zincir
+   * bitince acilir.
+   */
+  const chainRef = useRef<Promise<void>>(Promise.resolve());
+  const taskLinkedRef = useRef(false);
+
+  useKeepAwake();
+
+  /** Calisma plani kalemini gunceller; liste degistiyse bildirimler yeniden kurulur. */
+  const patchPlanItem = useCallback(
+    async (patch: (item: StudyPlanItem) => Partial<StudyPlanItem>, resyncReminders: boolean) => {
+      if (!planItemId) return;
+      try {
+        const items = await updateStudyPlanItem(studentId, planItemId, patch);
+        if (items && resyncReminders) void syncStudyPlanReminders(items);
+      } catch {
+        // Yerel plan yazilamadiysa odak akisi bozulmasin.
+      }
+    },
+    [planItemId, studentId]
+  );
+
+  const enqueue = useCallback((job: () => Promise<void>) => {
+    chainRef.current = chainRef.current.then(job, job);
+  }, []);
+
+  const handleSessionComplete = useCallback(
+    (info: PlanSessionInfo) => {
+      // Gorevden acildiysa gorev yalnizca ilk kaydedilen oturumla eslesir.
+      const linkedTaskId = parsedTaskId && !taskLinkedRef.current ? parsedTaskId : undefined;
+      if (linkedTaskId) taskLinkedRef.current = true;
+      // Son oturum suresi dolana kadar surduyse plan tamamlandi (erken bitirilen sayilmaz).
+      const planCompleted = Boolean(planItemId) && info.session === plan.sessions && info.actualSec >= info.plannedSec;
+
+      enqueue(async () => {
+        try {
+          const reward = await logFocusSession({
+            plannedSec: info.plannedSec,
+            actualSec: info.actualSec,
+            startedAt: info.startedAt,
+            taskId: linkedTaskId,
+            ...(planItemId ? { planItemId, planCompleted } : {}),
+          });
+          if (linkedTaskId) {
+            await completeTask(linkedTaskId, 0, 0).catch(() => {});
+          }
+          const prev = savedRef.current;
+          savedRef.current = {
+            ...prev,
+            minutes: prev.minutes + reward.minutes,
+            xp: prev.xp + reward.xp,
+            planXp: prev.planXp + (reward.planXp ?? 0),
+            sessions: prev.sessions + 1,
+            taskCompleted: prev.taskCompleted || Boolean(reward.completedTaskId || linkedTaskId),
+          };
+          trackEvent('focus_session_completed', {
+            planned_sec: info.plannedSec,
+            actual_sec: info.actualSec,
+            has_task: Boolean(linkedTaskId),
+            minutes: reward.minutes,
+            plan_sessions: plan.sessions,
+            session_index: info.session,
+            has_plan_item: Boolean(planItemId),
+          });
+        } catch (err) {
+          // Plan durmaz; bu oturum kaydedilemedi diye haber verilir, siradaki oturum isler.
+          if (!(err instanceof ApiError && err.code === 'SESSION_TOO_SHORT')) {
+            const label = phases.find((p) => p.kind === 'work' && p.session === info.session);
+            const name = label?.title ?? `${info.session}. oturum`;
+            showError(err, { title: `${name} kaydedilemedi`, code: 'FOCUS_SESSION_SAVE' });
+          }
+        }
+        // Planin ilerlemesi cihazda tutulur: sunucu kaydindan bagimsiz, calisilan sure.
+        const minutes = Math.floor(info.actualSec / 60);
+        if (minutes > 0) {
+          await patchPlanItem((item) => ({ focusMinutes: (item.focusMinutes ?? 0) + minutes }), false);
+        }
+      });
+    },
+    [enqueue, parsedTaskId, patchPlanItem, phases, plan.sessions, planItemId, showError]
+  );
+
+  const handlePhaseChange = useCallback((from: FocusPhase, to: FocusPhase | null) => {
+    // Plan bittiyse sonuc ekrani kendi titresimini verir.
+    if (Platform.OS === 'web' || !to) return;
+    if (from.kind === 'work') {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    } else {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+    }
+  }, []);
+
+  const handleFinish = useCallback(
+    async (reason: FocusPlanFinishReason) => {
+      const planCompleted = Boolean(planItemId) && reason === 'done';
+      if (planCompleted) {
+        // Plan sonuna kadar bitti: Calisma Planim'da tamamlandi olarak gorunur,
+        // o gunun aksam hatirlatmasi da kalkar.
+        enqueue(() => patchPlanItem(() => ({ done: true, doneAt: new Date().toISOString() }), true));
+      }
+      await chainRef.current;
+      const saved = { ...savedRef.current, planCompleted };
+      trackEvent('focus_plan_finished', {
+        reason,
+        plan_sessions: plan.sessions,
+        saved_sessions: saved.sessions,
+        minutes: saved.minutes,
+        has_plan_item: Boolean(planItemId),
+        plan_xp: saved.planXp,
+      });
+      if (saved.sessions === 0) {
+        if (Platform.OS !== 'web') {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+        }
+        setDiscarded(true);
+        return;
+      }
+      setSummary(saved);
+      if (Platform.OS !== 'web') {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }
+      await refresh();
+    },
+    [enqueue, patchPlanItem, plan.sessions, planItemId, refresh]
+  );
+
+  const timer = useFocusPlan({
+    phases,
+    onSessionComplete: handleSessionComplete,
+    onPhaseChange: handlePhaseChange,
+    onFinish: handleFinish,
+  });
+
+  const { start } = timer;
+  useEffect(() => {
+    if (startedRef.current) return;
+    startedRef.current = true;
+    showInterstitialIfEligible('pomodoro_start', isPro).catch(() => {});
+    trackEvent('focus_plan_started', {
+      sessions: plan.sessions,
+      work_sec: plan.workSec,
+      break_sec: plan.breakSec,
+      has_plan_item: Boolean(planItemId),
+    });
+    start();
+    // Plan baslatildi: o gunun "aksatma" hatirlatmasi gerekmez.
+    enqueue(() => patchPlanItem((item) => ({ startedAt: item.startedAt ?? new Date().toISOString() }), true));
+  }, [start, isPro, plan, planItemId, enqueue, patchPlanItem]);
+
+  if (summary) {
+    return (
+      <SuccessScreen
+        minutes={summary.minutes}
+        xp={summary.xp}
+        planXp={summary.planXp}
+        sessions={summary.sessions}
+        taskCompleted={summary.taskCompleted}
+        planCompleted={summary.planCompleted}
+        planTitle={title}
+        onDone={handleExitWithAd}
+      />
+    );
+  }
+
+  if (discarded) {
+    return <DiscardedScreen onDone={handleExitWithAd} />;
+  }
+
+  const { phase, status } = timer;
+  const paused = status === 'paused';
+  const finished = status === 'finished';
+  const isBreak = phase.kind === 'break';
+  const color = PHASE_COLOR[phase.kind];
+  const next = phases[timer.index + 1];
+  const doneSessions = phases.slice(0, timer.index).filter((p) => p.kind === 'work').length;
+  const multi = phases.length > 1;
+
+  // Kucuk ekranda halka kuculur, kontrollere ve oturum akisina yer kalsin.
+  const ringSize = Math.round(Math.min(260, Math.max(196, height * 0.3)));
+  const clock = clockFormat(timer.remainingSec);
+  const timerFont = Math.round(ringSize * (clock.length > 5 ? 0.19 : 0.25));
+
+  // Tek oturumlu planda "1. Oturum" yerine "Odak"; adli oturumda adi (TYT, Sozel Bolum).
+  const workName = !multi && !phase.title ? 'Odak' : phaseTitle(phase);
+  const pillLabel = `${isBreak ? 'Mola' : workName} · ${formatPhaseDuration(phase.sec)}`;
+  const ringCaption = isBreak ? 'MOLA' : multi ? `${phase.session}/${plan.sessions} OTURUM` : 'ODAK';
+
+  const statusLine = finished
+    ? 'Kaydediliyor…'
+    : paused
+      ? 'Duraklatıldı. Hazır olduğunda devam et.'
+      : isBreak
+        ? `Mola zamanı: kalk, esne, su iç. Sıradaki: ${next ? phaseTitle(next) : `${phase.session + 1}. Oturum`}.`
+        : next
+          ? `Odak modundasın. Sıradaki: ${formatPhaseDuration(next.sec)} mola.`
+          : multi
+            ? 'Son oturum! Bitince planın tamamlanıyor.'
+            : 'Odak modundasın. Süre bitince planın tamamlanıyor.';
+
+  // Kapali oturum akisi sayfasi ekranin altini kaplar; kontroller onun ustunde kalir.
+  const bottomSpace = multi ? pipelineSheetCollapsedHeight(insets.bottom) + Space.md : insets.bottom + Space.md;
+
+  const workElapsed = isBreak ? 0 : timer.elapsedSec;
+  const willSave = !isBreak && workElapsed >= 30;
+  const moreSessionsLeft = phases.slice(timer.index + 1).some((p) => p.kind === 'work');
+  const endDialog: { icon: IconName; title: string; message: string; confirm: string } = willSave
+    ? {
+        icon: 'checkmark-circle-outline',
+        title: 'Kaydet ve planı bitir',
+        message: `Bu oturumda ${Math.floor(workElapsed / 60) > 0 ? `${Math.floor(workElapsed / 60)} dakika ` : ''}${
+          workElapsed % 60
+        } saniye odaklandın. Bu süre kaydedilir${moreSessionsLeft ? ', kalan oturumlar iptal edilir' : ''}.`,
+        confirm: 'Kaydet ve Bitir',
+      }
+    : doneSessions > 0
+      ? {
+          icon: 'stop-circle-outline',
+          title: 'Planı bitirmek istiyor musun?',
+          message: isBreak
+            ? `Tamamladığın ${doneSessions} oturum kayıtlı kalır, kalan oturumlar iptal edilir.`
+            : `Tamamladığın ${doneSessions} oturum kayıtlı kalır. Bu oturum 30 saniyeden kısa olduğu için sayılmaz, kalan oturumlar iptal edilir.`,
+          confirm: 'Planı Bitir',
+        }
+      : {
+          icon: 'stop-circle-outline',
+          title: 'Odak süreni bitirmek istiyor musun?',
+          message: '30 saniyeden kısa odak seansları kaydedilmez ve XP kazandırmaz. Çıkmak istiyor musun?',
+          confirm: 'Odağı Bitir',
+        };
+
+  return (
+    <View style={styles.root}>
+      <StatusBar hidden />
+      {Platform.OS === 'android' ? <NavigationBar hidden /> : null}
+
+      <View style={[styles.planLayout, { paddingTop: insets.top + Space.md, paddingBottom: bottomSpace }]}>
+        {title ? (
+          <Txt variant="bodyStrong" color={Palette.bg} center numberOfLines={2} style={styles.planTitle}>
+            {title}
+          </Txt>
+        ) : null}
+
+        <View style={[styles.pill, { backgroundColor: color }]}>
+          <Ionicons name={paused ? 'pause' : isBreak ? 'cafe-outline' : 'timer-outline'} size={14} color={Palette.text} />
+          <Txt variant="tiny" color={Palette.text} numberOfLines={1}>
+            {pillLabel}
+          </Txt>
+        </View>
+
+        <View style={styles.ringWrap}>
+          <PulseGlow color={color} size={ringSize} />
+          <FocusRing progress={timer.progress} color={color} track="rgba(253,232,208,0.22)" size={ringSize} strokeWidth={14}>
+            <Txt style={[styles.bigTimer, { color, fontSize: timerFont, lineHeight: Math.round(timerFont * 1.14) }]}>
+              {clock}
+            </Txt>
+            <Txt variant="tiny" color={FocusTextDim} style={styles.ringCaption}>
+              {ringCaption}
+            </Txt>
+          </FocusRing>
+        </View>
+
+        <Txt variant="small" color={Palette.bg} center>
+          {statusLine}
+        </Txt>
+
+        <View style={styles.controls}>
+          <PressScale onPress={() => setEndDialogOpen(true)} scaleTo={0.92} disabled={finished}>
+            <View style={styles.endButton}>
+              <Ionicons name="stop" size={20} color={Palette.text} />
+              <Txt variant="tiny" color={Palette.text}>
+                Bitir
+              </Txt>
+            </View>
+          </PressScale>
+
+          <PressScale onPress={paused ? timer.resume : timer.pause} scaleTo={0.92} disabled={finished}>
+            <View style={[styles.pauseButton, { backgroundColor: color }]}>
+              <Ionicons name={paused ? 'play' : 'pause'} size={30} color={Palette.text} />
+            </View>
+          </PressScale>
+
+          {isBreak && !finished ? (
+            <PressScale onPress={timer.skipBreak} scaleTo={0.92}>
+              <View style={styles.endButton}>
+                <Ionicons name="play-skip-forward" size={18} color={Palette.text} />
+                <Txt variant="tiny" color={Palette.text}>
+                  Geç
+                </Txt>
+              </View>
+            </PressScale>
+          ) : (
+            <View style={styles.endButtonSpacer} />
+          )}
+        </View>
+      </View>
+
+      {multi ? <PipelineSheet phases={phases} index={timer.index} paused={paused} finished={finished} /> : null}
+
+      <AppDialog
+        visible={endDialogOpen}
+        icon={endDialog.icon}
+        title={endDialog.title}
+        message={endDialog.message}
+        cancelLabel="Devam Et"
+        confirmLabel={endDialog.confirm}
+        onCancel={() => setEndDialogOpen(false)}
+        onConfirm={() => {
+          setEndDialogOpen(false);
+          timer.end();
+        }}
+      />
+    </View>
+  );
+}
+
 /** Halkanin arkasinda cok hafif nefes alan durum geri bildirimi. */
-function PulseGlow({ color }: { color: string }) {
+function PulseGlow({ color, size = 280 }: { color: string; size?: number }) {
   const pulse = useSharedValue(0);
 
   useEffect(() => {
@@ -230,7 +670,16 @@ function PulseGlow({ color }: { color: string }) {
     transform: [{ scale: 1 + pulse.value * 0.035 }],
   }));
 
-  return <Animated.View pointerEvents="none" style={[styles.pulseGlow, { backgroundColor: color }, animatedStyle]} />;
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.pulseGlow,
+        { width: size, height: size, borderRadius: size / 2, backgroundColor: color },
+        animatedStyle,
+      ]}
+    />
+  );
 }
 
 const BREAK_TIPS = [
@@ -290,12 +739,23 @@ function SmartBreakCoach() {
 function SuccessScreen({
   minutes,
   xp,
+  planXp = 0,
+  sessions,
   taskCompleted,
+  planCompleted,
+  planTitle,
   onDone,
 }: {
   minutes: number;
   xp: number;
+  /** Calisma plani tamamlaninca verilen bonus XP (xp'ye dahil degil). */
+  planXp?: number;
+  /** Cok oturumlu planda kaydedilen oturum sayisi. */
+  sessions?: number;
   taskCompleted?: boolean;
+  /** Calisma Planim'daki plan sonuna kadar bitti. */
+  planCompleted?: boolean;
+  planTitle?: string;
   onDone: () => void;
 }) {
   return (
@@ -310,14 +770,25 @@ function SuccessScreen({
           Harika!
         </Txt>
         <Txt variant="body" color={Palette.textDim} center>
-          Odak süren tamamlandı. {minutes} dakika.
+          {sessions && sessions > 1
+            ? `${sessions} oturum tamamlandı. Toplam ${minutes} dakika.`
+            : `Odak süren tamamlandı. ${minutes} dakika.`}
         </Txt>
 
         <View style={styles.xpChip}>
           <Txt variant="section" color={Accent}>
-            +{xp} XP
+            +{xp + planXp} XP
           </Txt>
         </View>
+
+        {planCompleted ? (
+          <View style={styles.completedTaskBadge}>
+            <Ionicons name="calendar-number" size={18} color={Palette.green} />
+            <Txt variant="smallStrong" color={Palette.green} style={styles.badgeText} numberOfLines={2}>
+              {`${planTitle ? `${planTitle}: ` : ''}Çalışma planın tamamlandı${planXp > 0 ? ` · +${planXp} XP plan bonusu` : ''}`}
+            </Txt>
+          </View>
+        ) : null}
 
         {taskCompleted ? (
           <View style={styles.completedTaskBadge}>
@@ -412,9 +883,6 @@ const styles = StyleSheet.create({
   },
   pulseGlow: {
     position: 'absolute',
-    width: 280,
-    height: 280,
-    borderRadius: 140,
   },
   bigTimer: {
     ...Type.timer,
@@ -422,8 +890,32 @@ const styles = StyleSheet.create({
     lineHeight: 72,
     color: Palette.orange,
   },
+  /**
+   * Genişliği içeriğe göre daralmasın: öneri kartı %100 genişliğini buna göre
+   * alır. Daralınca kart başlık genişliğine sıkışıp metni kenarlardan taşıyordu.
+   */
   pausedNotice: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
     gap: 2,
+  },
+  planLayout: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Space.xl,
+    gap: Space.lg,
+  },
+  ringCaption: {
+    letterSpacing: 0.8,
+    marginTop: 2,
+  },
+  planTitle: {
+    alignSelf: 'stretch',
+    marginBottom: -Space.sm,
+  },
+  badgeText: {
+    flexShrink: 1,
   },
   controls: {
     flexDirection: 'row',

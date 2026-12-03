@@ -132,10 +132,17 @@ export default function RootLayout() {
                     <Stack.Screen name="diagnostics" options={{ animation: 'slide_from_right' }} />
                     <Stack.Screen name="lessons" options={{ animation: 'slide_from_right' }} />
                     <Stack.Screen name="subjects" options={{ animation: 'slide_from_right' }} />
+                    <Stack.Screen name="study-plan" options={{ animation: 'slide_from_right' }} />
                     <Stack.Screen
                       name="curriculum-onboarding"
                       options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }}
                     />
+                    <Stack.Screen
+                      name="profile-question"
+                      options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom', gestureEnabled: false }}
+                    />
+                    <Stack.Screen name="profile-edit" options={{ animation: 'slide_from_right' }} />
+                    <Stack.Screen name="profile-edit-field" options={{ animation: 'slide_from_right' }} />
                     <Stack.Screen name="stats" options={{ animation: 'slide_from_right' }} />
                     <Stack.Screen
                       name="annotate"

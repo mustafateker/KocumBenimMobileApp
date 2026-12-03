@@ -316,7 +316,7 @@ function MiniStepper({
   return (
     <View style={styles.miniStepper}>
       <Txt variant="tiny" color={Palette.textFaint}>
-        {label.toUpperCase()}
+        {label.toLocaleUpperCase('tr-TR')}
       </Txt>
       <View style={styles.miniStepperControls}>
         <IconButton icon="remove" onPress={() => onChange(Math.max(0, value - 1))} />

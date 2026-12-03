@@ -7,7 +7,7 @@ import { DetailAccent } from '@/theme/tokens';
 
 import { registerPushToken } from './api';
 import { logHandledError } from './crash-reporter';
-import { hrefForPush, type PushPayload } from './notification-route';
+import { FOCUS_PLAN_NOTIFICATION_TYPE, hrefForPush, type PushPayload } from './notification-route';
 
 /**
  * `expo-notifications` paketini import etmek bile yan etkili modullerini
@@ -181,11 +181,15 @@ export function useNotificationRouting(): void {
     const handle = (response: {
       notification: { request: { identifier: string; content: { data?: unknown } } };
     }) => {
+      const data = (response.notification.request.content.data ?? {}) as PushPayload;
+      // Odak planı bildirimi yalnızca uygulamayı öne getirir; sayaç ekranının
+      // üstüne başka bir ekran açılmasın.
+      if (data.type === FOCUS_PLAN_NOTIFICATION_TYPE) return;
+
       const key = response.notification.request.identifier;
       if (handledResponses.has(key)) return;
       handledResponses.add(key);
 
-      const data = (response.notification.request.content.data ?? {}) as PushPayload;
       const target = hrefForPush(data);
       setTimeout(() => {
         router.push(target);

@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useMemo, useState } from 'react
 
 import { HamburgerMenu, type HamburgerMenuItem } from '@/components/hamburger-menu';
 import { getExamTrack, isExamYearStudent } from '@/lib/mock-exams';
+import { isNoExamStudent } from '@/lib/student-mode';
 
 import { useSession, useStudent } from './session';
 
@@ -28,14 +29,26 @@ export function HamburgerMenuProvider({ children }: { children: React.ReactNode 
 
   const isLgs = useMemo(() => getExamTrack(student.grade) === 'lgs', [student.grade]);
   const isExamYear = useMemo(() => isExamYearStudent(student.grade), [student.grade]);
+  /** Sınava hazırlanmayan kullanıcıya Derslerim ve Özel Derslerim gösterilmez. */
+  const noExam = isNoExamStudent(student.grade);
 
   const mainItems: HamburgerMenuItem[] = useMemo(
     () => [
+      ...(noExam
+        ? []
+        : [
+            {
+              icon: 'book-outline' as const,
+              label: 'Derslerim',
+              selected: pathname?.startsWith('/subjects'),
+              onPress: () => router.push('/subjects'),
+            },
+          ]),
       {
-        icon: 'book-outline',
-        label: 'Derslerim',
-        selected: pathname?.startsWith('/subjects'),
-        onPress: () => router.push('/subjects'),
+        icon: 'calendar-number-outline',
+        label: 'Çalışma Planım',
+        selected: pathname?.startsWith('/study-plan'),
+        onPress: () => router.push('/study-plan'),
       },
       ...(isExamYear
         ? [
@@ -59,12 +72,16 @@ export function HamburgerMenuProvider({ children }: { children: React.ReactNode 
         selected: pathname?.startsWith('/stats'),
         onPress: () => router.push('/stats'),
       },
-      {
-        icon: 'calendar-outline',
-        label: 'Özel Derslerim',
-        selected: pathname?.startsWith('/lessons'),
-        onPress: () => router.push('/lessons'),
-      },
+      ...(noExam
+        ? []
+        : [
+            {
+              icon: 'calendar-outline' as const,
+              label: 'Özel Derslerim',
+              selected: pathname?.startsWith('/lessons'),
+              onPress: () => router.push('/lessons'),
+            },
+          ]),
       {
         icon: 'settings-outline',
         label: 'Ayarlar',
@@ -72,7 +89,7 @@ export function HamburgerMenuProvider({ children }: { children: React.ReactNode 
         onPress: () => router.push('/settings'),
       },
     ],
-    [pathname, router, isLgs, isExamYear]
+    [pathname, router, isLgs, isExamYear, noExam]
   );
 
   const footerItems: HamburgerMenuItem[] = useMemo(

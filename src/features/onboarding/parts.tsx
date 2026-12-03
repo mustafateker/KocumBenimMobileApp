@@ -13,6 +13,8 @@ import {
 import { PressScale } from '@/components/button';
 import { Mascot, type MascotMood } from '@/components/mascot';
 import { Txt } from '@/components/ui';
+import { MEZUN_GRADE } from '@/features/onboarding/data';
+import { NO_EXAM_GRADE } from '@/lib/student-mode';
 import {
   Font,
   OnboardingPalette,
@@ -241,7 +243,10 @@ const GRADE_GROUPS = [
 
 function getGradeModeBadgeText(grade: string): string | null {
   if (!grade) return null;
+  if (grade === NO_EXAM_GRADE) return 'Kişisel Mod: Pomodoro ve çalışma planı açılacak';
   if (grade === '8. Sınıf') return 'LGS Hazırlık Modu aktif edilecek';
+  if (grade === MEZUN_GRADE) return 'Mezun Modu: Doğrudan TYT ve AYT konuları açılacak';
+  if (grade === '12. Sınıf') return 'YKS Hazırlık Modu: TYT ve AYT konu takibi açılacak';
   if (grade === '9. Sınıf' || grade === '10. Sınıf' || grade === '11. Sınıf' || grade === '12. Sınıf') {
     return 'YKS Hazırlık Modu aktif edilecek';
   }
@@ -262,6 +267,8 @@ export function GradeGridPicker({
   onSelect: (grade: string) => void;
 }) {
   const modeText = getGradeModeBadgeText(value);
+  const mezunSelected = value === MEZUN_GRADE;
+  const noExamSelected = value === NO_EXAM_GRADE;
 
   return (
     <View style={styles.gradeContainer}>
@@ -306,6 +313,74 @@ export function GradeGridPicker({
           </View>
         </View>
       ))}
+
+      <View style={styles.gradeGroup}>
+        <Txt variant="tiny" color={OnboardingPalette.textDim} style={styles.gradeGroupTitle}>
+          MEZUN · YKS
+        </Txt>
+        <PressScale onPress={() => onSelect(MEZUN_GRADE)} scaleTo={0.98}>
+          <View style={[styles.gradeCard, styles.mezunCard, mezunSelected && styles.cardSelected]}>
+            {mezunSelected ? (
+              <View style={styles.cornerCheckBadge}>
+                <Ionicons name="checkmark" size={11} color="#FFFFFF" />
+              </View>
+            ) : null}
+            <View
+              style={[
+                styles.mezunIconWrap,
+                { backgroundColor: mezunSelected ? OnboardingPalette.surface : OnboardingPalette.surfaceSelected },
+              ]}
+            >
+              <Ionicons name="school" size={20} color={OnboardingPalette.accent} />
+            </View>
+            <View style={styles.mezunTextCol}>
+              <Txt
+                variant="bodyStrong"
+                color={mezunSelected ? OnboardingPalette.accent : OnboardingPalette.text}
+              >
+                Mezun
+              </Txt>
+              <Txt variant="tiny" color={OnboardingPalette.textDim}>
+                Liseyi bitirdim, YKS’ye hazırlanıyorum
+              </Txt>
+            </View>
+          </View>
+        </PressScale>
+      </View>
+
+      <View style={styles.gradeGroup}>
+        <Txt variant="tiny" color={OnboardingPalette.textDim} style={styles.gradeGroupTitle}>
+          KİŞİSEL ÇALIŞMA
+        </Txt>
+        <PressScale onPress={() => onSelect(NO_EXAM_GRADE)} scaleTo={0.98}>
+          <View style={[styles.gradeCard, styles.mezunCard, noExamSelected && styles.cardSelected]}>
+            {noExamSelected ? (
+              <View style={styles.cornerCheckBadge}>
+                <Ionicons name="checkmark" size={11} color="#FFFFFF" />
+              </View>
+            ) : null}
+            <View
+              style={[
+                styles.mezunIconWrap,
+                { backgroundColor: noExamSelected ? OnboardingPalette.surface : OnboardingPalette.surfaceSelected },
+              ]}
+            >
+              <Ionicons name="timer" size={20} color={OnboardingPalette.accent} />
+            </View>
+            <View style={styles.mezunTextCol}>
+              <Txt
+                variant="bodyStrong"
+                color={noExamSelected ? OnboardingPalette.accent : OnboardingPalette.text}
+              >
+                Bir Sınava Hazırlanmıyorum
+              </Txt>
+              <Txt variant="tiny" color={OnboardingPalette.textDim}>
+                Kendi çalışmalarımda pomodoro kullanacağım
+              </Txt>
+            </View>
+          </View>
+        </PressScale>
+      </View>
 
       {modeText ? (
         <View style={styles.gradeModePill}>
@@ -574,7 +649,7 @@ export function SearchPicker({
       {filtered.length > 0 ? (
         <>
           <Txt variant="tiny" color={OnboardingPalette.textDim} style={styles.popularLabel}>
-            {popularLabel.toUpperCase()}
+            {popularLabel.toLocaleUpperCase('tr-TR')}
           </Txt>
           <View style={styles.list}>
             {filtered.map((o) => (
@@ -801,6 +876,23 @@ const styles = StyleSheet.create({
     fontFamily: Font.black,
     fontSize: 22,
     lineHeight: 26,
+  },
+  mezunCard: {
+    height: 68,
+    flexDirection: 'row',
+    justifyContent: 'flex-start',
+    gap: 12,
+    paddingHorizontal: 14,
+  },
+  mezunIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mezunTextCol: {
+    flex: 1,
   },
   cornerCheckBadge: {
     position: 'absolute',

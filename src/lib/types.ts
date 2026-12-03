@@ -57,21 +57,44 @@ export type Student = {
   updatedAt: string;
 };
 
-/** "Ilk Kurulum" sihirbazinin sonunda tek seferde gonderilen hedef profili. */
+/**
+ * Kısa "Ilk Kurulum"un gönderdiği temel bilgiler. Kayıtta sorulmayan alanlar boş
+ * bırakılır; öğrenci onları uygulamada cevapladıkça `PATCH /me` ile dolar.
+ */
 export type OnboardingInput = {
   firstName: string;
   lastName: string;
   grade: string;
-  goal: string;
-  career: string;
-  targetHighSchool: string;
-  targetUniversity: string;
-  targetDepartment: string;
   dailyHours: string;
-  disciplineMeaning: string[];
-  commitmentDuration: string;
-  motivation: string[];
+  goal?: string;
+  career?: string;
+  targetHighSchool?: string;
+  targetUniversity?: string;
+  targetDepartment?: string;
+  disciplineMeaning?: string[];
+  commitmentDuration?: string;
+  motivation?: string[];
   curriculumProgress?: Record<string, string>;
+};
+
+/** Kayıttan sonra tek tek sorulan profil cevapları (`PATCH /me`). */
+export type ProfileAnswersInput = {
+  goal?: string;
+  career?: string;
+  targetHighSchool?: string;
+  targetUniversity?: string;
+  targetDepartment?: string;
+  dailyHours?: string;
+  commitmentDuration?: string;
+  disciplineMeaning?: string[];
+  motivationSources?: string[];
+};
+
+/** "Profilimi Düzenle": profil cevaplarına ek olarak İlk Kurulum'daki ad, soyad ve sınıf (`PATCH /me`). */
+export type ProfileEditInput = ProfileAnswersInput & {
+  firstName?: string;
+  lastName?: string;
+  grade?: string;
 };
 
 export type TaskCategory = 'question' | 'topic' | 'focus';
@@ -268,7 +291,8 @@ export type AiDailyRecommendation = {
   badge: string;
   title: string;
   description: string;
-  actionType: 'assign_task' | 'start_focus' | 'open_tasks' | 'open_chat';
+  /** open_study_plan yalnızca uygulamanın kendi önerisinde (Çalışma Planım'a götürür). */
+  actionType: 'assign_task' | 'start_focus' | 'open_tasks' | 'open_chat' | 'open_study_plan';
   actionLabel: string;
   subject?: string;
   topic?: string;
