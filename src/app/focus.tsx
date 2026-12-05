@@ -21,6 +21,10 @@ import { AppDialog } from '@/components/app-dialog';
 import { PressScale } from '@/components/button';
 import { FocusRing } from '@/components/focus-ring';
 import { Txt } from '@/components/ui';
+import { DuoSuccessScreen } from '@/features/duo/duo-success';
+import { PartnerCard, ReactionToast, RoomHeaderPill } from '@/features/duo/partner-card';
+import { duoBonusXp } from '@/features/duo/room';
+import { useFocusRoom, type FocusRoomController, type FocusRoomMode, type RoomTimerState } from '@/features/duo/use-focus-room';
 import { PHASE_COLOR } from '@/features/focus/focus-pipeline';
 import { PipelineSheet, pipelineSheetCollapsedHeight } from '@/features/focus/pipeline-sheet';
 import {
@@ -38,6 +42,7 @@ import { completeTask, logFocusSession } from '@/lib/api';
 import { ApiError } from '@/lib/api-client';
 import { clockFormat } from '@/lib/date';
 import { useErrorDialog } from '@/lib/error-dialog';
+import { getLevelInfo } from '@/lib/gamification';
 import { useSession, useStudent } from '@/lib/session';
 import { updateStudyPlanItem, type StudyPlanItem } from '@/lib/study-plan';
 import { useSubscription } from '@/lib/subscription';
@@ -58,9 +63,12 @@ import { Accent, Border, DetailAccent, OnColor, Palette, Radius, Space, Type, pi
  * suruklenen oturum akisi. Calisma Planim'dan acilan plan (`planItemId`) tek
  * oturumlu olsa da bu akisla calisir; ilerlemesi plana yazilir. Ikisi de
  * gelmezse (Gorevlerim, ana sayfa) tek oturumlu eski akis aynen calisir.
+ *
+ * `roomId` Beraber Odak odasidir: ayni plan arkadasla ayni anda calisilir,
+ * arkadasin durumu ekranda gorunur, ikisi de bitirince beraber bonusu gelir.
  */
 export default function Focus() {
-  const { seconds, taskId, sessions, breakSec, durations, labels, planItemId, title } = useLocalSearchParams<{
+  const { seconds, taskId, sessions, breakSec, durations, labels, planItemId, title, roomId } = useLocalSearchParams<{
     seconds?: string;
     taskId?: string;
     sessions?: string;
@@ -73,6 +81,8 @@ export default function Focus() {
     planItemId?: string;
     /** Planin basligi: "Matematik · Turev", "TYT Denemesi". */
     title?: string;
+    /** Beraber Odak odasi. */
+    roomId?: string;
   }>();
   const plan = useMemo(
     () => parseFocusPlan({ seconds, sessions, breakSec, durations, labels }),
@@ -80,9 +90,10 @@ export default function Focus() {
   );
   const planItem = planItemId ? planItemId.slice(0, 64) : undefined;
   const planTitle = title?.trim().slice(0, 80) || undefined;
+  const room = roomId && /^\d{1,12}$/.test(roomId) ? Number(roomId) : undefined;
 
-  if (plan.sessions > 1 || planItem) {
-    return <PlanFocus plan={plan} taskId={taskId} planItemId={planItem} title={planTitle} />;
+  if (plan.sessions > 1 || planItem || room) {
+    return <PlanFocus plan={plan} taskId={taskId} planItemId={planItem} title={planTitle} roomId={room} />;
   }
   return <SingleFocus seconds={seconds} taskId={taskId} />;
 }
@@ -284,6 +295,8 @@ type PlanSummary = {
   xp: number;
   /** Calisma plani tamamlandiginda sunucunun verdigi kucuk bonus. */
   planXp: number;
+  /** Beraber Odak: son oturum kaydinda gelen beraber bonusu (arkadas once bitirdiyse). */
+  duoXp: number;
   sessions: number;
   taskCompleted: boolean;
   planCompleted: boolean;
@@ -308,11 +321,14 @@ function PlanFocus({
   taskId,
   planItemId,
   title,
+  roomId,
 }: {
   plan: FocusPlan;
   taskId?: string;
   planItemId?: string;
   title?: string;
+  /** Beraber Odak odasi. */
+  roomId?: number;
 }) {
   const student = useStudent();
   const studentId = student.id;
@@ -327,14 +343,18 @@ function PlanFocus({
   const parsedTaskId = taskId ? Number(taskId) : undefined;
 
   const [summary, setSummary] = useState<PlanSummary | null>(null);
+  const [finishReason, setFinishReason] = useState<FocusPlanFinishReason | null>(null);
   const [discarded, setDiscarded] = useState(false);
   const [endDialogOpen, setEndDialogOpen] = useState(false);
   const startedRef = useRef(false);
+  /** Beraber Odak islemleri; plan bitince kayit zincirinden cagrilir. */
+  const duoRef = useRef<FocusRoomController | null>(null);
   /** Plan boyunca sunucuya kaydedilen oturumlarin toplami. */
   const savedRef = useRef<PlanSummary>({
     minutes: 0,
     xp: 0,
     planXp: 0,
+    duoXp: 0,
     sessions: 0,
     taskCompleted: false,
     planCompleted: false,
@@ -374,7 +394,10 @@ function PlanFocus({
       const linkedTaskId = parsedTaskId && !taskLinkedRef.current ? parsedTaskId : undefined;
       if (linkedTaskId) taskLinkedRef.current = true;
       // Son oturum suresi dolana kadar surduyse plan tamamlandi (erken bitirilen sayilmaz).
-      const planCompleted = Boolean(planItemId) && info.session === plan.sessions && info.actualSec >= info.plannedSec;
+      const lastSessionDone = info.session === plan.sessions && info.actualSec >= info.plannedSec;
+      const planCompleted = Boolean(planItemId) && lastSessionDone;
+      // Beraber Odak: sunucu sureleri dogrularsa "tamamladi" sayar; bonus ikisi de bitince.
+      const roomCompleted = Boolean(roomId) && lastSessionDone;
 
       enqueue(async () => {
         try {
@@ -384,6 +407,7 @@ function PlanFocus({
             startedAt: info.startedAt,
             taskId: linkedTaskId,
             ...(planItemId ? { planItemId, planCompleted } : {}),
+            ...(roomId ? { roomId, roomCompleted } : {}),
           });
           if (linkedTaskId) {
             await completeTask(linkedTaskId, 0, 0).catch(() => {});
@@ -394,6 +418,7 @@ function PlanFocus({
             minutes: prev.minutes + reward.minutes,
             xp: prev.xp + reward.xp,
             planXp: prev.planXp + (reward.planXp ?? 0),
+            duoXp: prev.duoXp + (reward.duoXp ?? 0),
             sessions: prev.sessions + 1,
             taskCompleted: prev.taskCompleted || Boolean(reward.completedTaskId || linkedTaskId),
           };
@@ -405,6 +430,7 @@ function PlanFocus({
             plan_sessions: plan.sessions,
             session_index: info.session,
             has_plan_item: Boolean(planItemId),
+            in_room: Boolean(roomId),
           });
         } catch (err) {
           // Plan durmaz; bu oturum kaydedilemedi diye haber verilir, siradaki oturum isler.
@@ -421,7 +447,7 @@ function PlanFocus({
         }
       });
     },
-    [enqueue, parsedTaskId, patchPlanItem, phases, plan.sessions, planItemId, showError]
+    [enqueue, parsedTaskId, patchPlanItem, phases, plan.sessions, planItemId, roomId, showError]
   );
 
   const handlePhaseChange = useCallback((from: FocusPhase, to: FocusPhase | null) => {
@@ -442,8 +468,17 @@ function PlanFocus({
         // o gunun aksam hatirlatmasi da kalkar.
         enqueue(() => patchPlanItem(() => ({ done: true, doneAt: new Date().toISOString() }), true));
       }
+      if (roomId) {
+        // Oturum kayitlarindan sonra: yarida biraktiysa odadan ayrilir (arkadasi
+        // "Ayrildi" gorur, bonus ikisine de verilmez), bitirdiyse son durumu bildirir.
+        enqueue(async () => {
+          if (reason === 'ended') await duoRef.current?.leave();
+          else await duoRef.current?.finish();
+        });
+      }
       await chainRef.current;
       const saved = { ...savedRef.current, planCompleted };
+      setFinishReason(reason);
       trackEvent('focus_plan_finished', {
         reason,
         plan_sessions: plan.sessions,
@@ -451,6 +486,8 @@ function PlanFocus({
         minutes: saved.minutes,
         has_plan_item: Boolean(planItemId),
         plan_xp: saved.planXp,
+        in_room: Boolean(roomId),
+        duo_xp: saved.duoXp,
       });
       if (saved.sessions === 0) {
         if (Platform.OS !== 'web') {
@@ -465,7 +502,7 @@ function PlanFocus({
       }
       await refresh();
     },
-    [enqueue, patchPlanItem, plan.sessions, planItemId, refresh]
+    [enqueue, patchPlanItem, plan.sessions, planItemId, refresh, roomId]
   );
 
   const timer = useFocusPlan({
@@ -474,6 +511,34 @@ function PlanFocus({
     onPhaseChange: handlePhaseChange,
     onFinish: handleFinish,
   });
+
+  // Arkadasin kartinda gorunen durum. Plan bitince son durum ayrica bildirilir.
+  const roomTimer: RoomTimerState = {
+    phase:
+      timer.status === 'idle'
+        ? 'waiting'
+        : timer.status === 'paused'
+          ? 'paused'
+          : timer.phase.kind === 'break'
+            ? 'break'
+            : 'work',
+    session: timer.phase.session,
+    remainingSec: timer.remainingSec,
+  };
+  const roomMode: FocusRoomMode = !roomId
+    ? 'off'
+    : summary
+      ? finishReason === 'done'
+        ? 'result'
+        : 'off'
+      : discarded
+        ? 'off'
+        : 'focus';
+  const duo = useFocusRoom(roomId ?? null, roomTimer, roomMode);
+  useEffect(() => {
+    duoRef.current = duo;
+  });
+  const myLevel = duo.room?.me?.level ?? getLevelInfo(student.xp).level;
 
   const { start } = timer;
   useEffect(() => {
@@ -485,11 +550,31 @@ function PlanFocus({
       work_sec: plan.workSec,
       break_sec: plan.breakSec,
       has_plan_item: Boolean(planItemId),
+      in_room: Boolean(roomId),
     });
     start();
     // Plan baslatildi: o gunun "aksatma" hatirlatmasi gerekmez.
     enqueue(() => patchPlanItem((item) => ({ startedAt: item.startedAt ?? new Date().toISOString() }), true));
-  }, [start, isPro, plan, planItemId, enqueue, patchPlanItem]);
+  }, [start, isPro, plan, planItemId, roomId, enqueue, patchPlanItem]);
+
+  if (summary && roomId) {
+    return (
+      <DuoSuccessScreen
+        room={duo.room}
+        reason={finishReason ?? 'done'}
+        minutes={summary.minutes}
+        xp={summary.xp + summary.planXp}
+        duoXp={summary.duoXp}
+        myLevel={myLevel}
+        planCompleted={summary.planCompleted}
+        onReact={duo.send}
+        cooldown={duo.cooldown}
+        lastSent={duo.lastSent}
+        toast={duo.toast}
+        onDone={handleExitWithAd}
+      />
+    );
+  }
 
   if (summary) {
     return (
@@ -518,9 +603,13 @@ function PlanFocus({
   const next = phases[timer.index + 1];
   const doneSessions = phases.slice(0, timer.index).filter((p) => p.kind === 'work').length;
   const multi = phases.length > 1;
+  const inRoom = Boolean(roomId);
 
   // Kucuk ekranda halka kuculur, kontrollere ve oturum akisina yer kalsin.
-  const ringSize = Math.round(Math.min(260, Math.max(196, height * 0.3)));
+  // Beraber Odak'ta arkadasin karti da sigsin diye bir kademe daha kucuk.
+  const ringSize = inRoom
+    ? Math.round(Math.min(208, Math.max(150, height * 0.23)))
+    : Math.round(Math.min(260, Math.max(196, height * 0.3)));
   const clock = clockFormat(timer.remainingSec);
   const timerFont = Math.round(ringSize * (clock.length > 5 ? 0.19 : 0.25));
 
@@ -571,80 +660,128 @@ function PlanFocus({
           message: '30 saniyeden kısa odak seansları kaydedilmez ve XP kazandırmaz. Çıkmak istiyor musun?',
           confirm: 'Odağı Bitir',
         };
+  // Beraber Odak: yarida birakmak arkadasin bonusunu da goturur; bitirmeden once soylenir.
+  const roomState = duo.room;
+  const duoBonusAtRisk =
+    inRoom &&
+    roomState !== null &&
+    roomState.status === 'active' &&
+    !roomState.duoBonus &&
+    !roomState.partner?.left &&
+    duoBonusXp(roomState.plan.totalWorkSec) > 0;
+  const endMessage = duoBonusAtRisk
+    ? `${endDialog.message} Planı yarıda bırakırsan ikiniz de beraber bonusunu kaçırırsınız.`
+    : endDialog.message;
+
+  const titleEl = title ? (
+    <Txt
+      variant="bodyStrong"
+      color={inRoom ? FocusTextDim : Palette.bg}
+      center
+      numberOfLines={inRoom ? 1 : 2}
+      style={inRoom ? styles.roomTitle : styles.planTitle}
+    >
+      {title}
+    </Txt>
+  ) : null;
+
+  const pillEl = (
+    <View style={[styles.pill, { backgroundColor: color }]}>
+      <Ionicons name={paused ? 'pause' : isBreak ? 'cafe-outline' : 'timer-outline'} size={14} color={Palette.text} />
+      <Txt variant="tiny" color={Palette.text} numberOfLines={1}>
+        {pillLabel}
+      </Txt>
+    </View>
+  );
+
+  const ringEl = (
+    <View style={styles.ringWrap}>
+      <PulseGlow color={color} size={ringSize} />
+      <FocusRing progress={timer.progress} color={color} track="rgba(253,232,208,0.22)" size={ringSize} strokeWidth={14}>
+        <Txt style={[styles.bigTimer, { color, fontSize: timerFont, lineHeight: Math.round(timerFont * 1.14) }]}>
+          {clock}
+        </Txt>
+        <Txt variant="tiny" color={FocusTextDim} style={styles.ringCaption}>
+          {ringCaption}
+        </Txt>
+      </FocusRing>
+    </View>
+  );
+
+  const controlsEl = (
+    <View style={styles.controls}>
+      <PressScale onPress={() => setEndDialogOpen(true)} scaleTo={0.92} disabled={finished}>
+        <View style={styles.endButton}>
+          <Ionicons name="stop" size={20} color={Palette.text} />
+          <Txt variant="tiny" color={Palette.text}>
+            Bitir
+          </Txt>
+        </View>
+      </PressScale>
+
+      <PressScale onPress={paused ? timer.resume : timer.pause} scaleTo={0.92} disabled={finished}>
+        <View style={[styles.pauseButton, { backgroundColor: color }]}>
+          <Ionicons name={paused ? 'play' : 'pause'} size={30} color={Palette.text} />
+        </View>
+      </PressScale>
+
+      {isBreak && !finished ? (
+        <PressScale onPress={timer.skipBreak} scaleTo={0.92}>
+          <View style={styles.endButton}>
+            <Ionicons name="play-skip-forward" size={18} color={Palette.text} />
+            <Txt variant="tiny" color={Palette.text}>
+              Geç
+            </Txt>
+          </View>
+        </PressScale>
+      ) : (
+        <View style={styles.endButtonSpacer} />
+      )}
+    </View>
+  );
 
   return (
     <View style={styles.root}>
       <StatusBar hidden />
       {Platform.OS === 'android' ? <NavigationBar hidden /> : null}
 
-      <View style={[styles.planLayout, { paddingTop: insets.top + Space.md, paddingBottom: bottomSpace }]}>
-        {title ? (
-          <Txt variant="bodyStrong" color={Palette.bg} center numberOfLines={2} style={styles.planTitle}>
-            {title}
-          </Txt>
-        ) : null}
-
-        <View style={[styles.pill, { backgroundColor: color }]}>
-          <Ionicons name={paused ? 'pause' : isBreak ? 'cafe-outline' : 'timer-outline'} size={14} color={Palette.text} />
-          <Txt variant="tiny" color={Palette.text} numberOfLines={1}>
-            {pillLabel}
-          </Txt>
-        </View>
-
-        <View style={styles.ringWrap}>
-          <PulseGlow color={color} size={ringSize} />
-          <FocusRing progress={timer.progress} color={color} track="rgba(253,232,208,0.22)" size={ringSize} strokeWidth={14}>
-            <Txt style={[styles.bigTimer, { color, fontSize: timerFont, lineHeight: Math.round(timerFont * 1.14) }]}>
-              {clock}
-            </Txt>
-            <Txt variant="tiny" color={FocusTextDim} style={styles.ringCaption}>
-              {ringCaption}
-            </Txt>
-          </FocusRing>
-        </View>
-
-        <Txt variant="small" color={Palette.bg} center>
-          {statusLine}
-        </Txt>
-
-        <View style={styles.controls}>
-          <PressScale onPress={() => setEndDialogOpen(true)} scaleTo={0.92} disabled={finished}>
-            <View style={styles.endButton}>
-              <Ionicons name="stop" size={20} color={Palette.text} />
-              <Txt variant="tiny" color={Palette.text}>
-                Bitir
+      {inRoom ? (
+        <View style={[styles.roomLayout, { paddingTop: insets.top + Space.sm, paddingBottom: bottomSpace }]}>
+          <RoomHeaderPill myLevel={myLevel} partnerLevel={duo.room?.partner?.level ?? null} />
+          <View style={styles.roomCenter}>
+            {titleEl}
+            {pillEl}
+            {ringEl}
+            {finished ? (
+              <Txt variant="small" color={Palette.bg} center>
+                Kaydediliyor…
               </Txt>
-            </View>
-          </PressScale>
-
-          <PressScale onPress={paused ? timer.resume : timer.pause} scaleTo={0.92} disabled={finished}>
-            <View style={[styles.pauseButton, { backgroundColor: color }]}>
-              <Ionicons name={paused ? 'play' : 'pause'} size={30} color={Palette.text} />
-            </View>
-          </PressScale>
-
-          {isBreak && !finished ? (
-            <PressScale onPress={timer.skipBreak} scaleTo={0.92}>
-              <View style={styles.endButton}>
-                <Ionicons name="play-skip-forward" size={18} color={Palette.text} />
-                <Txt variant="tiny" color={Palette.text}>
-                  Geç
-                </Txt>
-              </View>
-            </PressScale>
-          ) : (
-            <View style={styles.endButtonSpacer} />
-          )}
+            ) : null}
+          </View>
+          <PartnerCard room={duo.room} onReact={duo.send} cooldown={duo.cooldown} lastSent={duo.lastSent} />
+          {controlsEl}
         </View>
-      </View>
+      ) : (
+        <View style={[styles.planLayout, { paddingTop: insets.top + Space.md, paddingBottom: bottomSpace }]}>
+          {titleEl}
+          {pillEl}
+          {ringEl}
+          <Txt variant="small" color={Palette.bg} center>
+            {statusLine}
+          </Txt>
+          {controlsEl}
+        </View>
+      )}
 
       {multi ? <PipelineSheet phases={phases} index={timer.index} paused={paused} finished={finished} /> : null}
+
+      {inRoom ? <ReactionToast toast={duo.toast} top={insets.top + Space.sm + 48} /> : null}
 
       <AppDialog
         visible={endDialogOpen}
         icon={endDialog.icon}
         title={endDialog.title}
-        message={endDialog.message}
+        message={endMessage}
         cancelLabel="Devam Et"
         confirmLabel={endDialog.confirm}
         onCancel={() => setEndDialogOpen(false)}
@@ -913,6 +1050,22 @@ const styles = StyleSheet.create({
   planTitle: {
     alignSelf: 'stretch',
     marginBottom: -Space.sm,
+  },
+  roomLayout: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Space.xl,
+    gap: Space.md,
+  },
+  roomCenter: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    gap: Space.md,
+  },
+  roomTitle: {
+    alignSelf: 'stretch',
+    marginBottom: -Space.xs,
   },
   badgeText: {
     flexShrink: 1,

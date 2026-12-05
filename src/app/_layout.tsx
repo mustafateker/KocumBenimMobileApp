@@ -133,6 +133,7 @@ export default function RootLayout() {
                     <Stack.Screen name="lessons" options={{ animation: 'slide_from_right' }} />
                     <Stack.Screen name="subjects" options={{ animation: 'slide_from_right' }} />
                     <Stack.Screen name="study-plan" options={{ animation: 'slide_from_right' }} />
+                    <Stack.Screen name="beraber" options={{ animation: 'slide_from_right' }} />
                     <Stack.Screen
                       name="curriculum-onboarding"
                       options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }}

@@ -13,6 +13,8 @@ import { RaccoonIcon } from '@/components/raccoon-icon';
 import { Screen } from '@/components/screen';
 import { TodayStudyCard } from '@/components/today-study-card';
 import { Card, IconBubble, ProgressBar, SectionLabel, Txt } from '@/components/ui';
+import { useDuoInvite } from '@/features/duo/invite-sheet';
+import { roomPlanFromFocusParams } from '@/features/duo/room';
 import {
   BREAK_MINUTE_OPTIONS,
   DEFAULT_BREAK_MINUTES,
@@ -214,14 +216,24 @@ export default function Home() {
   const multiSession = sessionCount > 1;
   const planSummary = describePlan({ workSec: duration, sessions: sessionCount, breakSec: breakMinutes * 60 });
 
+  const focusParams = useMemo(() => {
+    const params: Record<string, string> = { seconds: String(duration) };
+    if (multiSession) {
+      params.sessions = String(sessionCount);
+      params.breakSec = String(breakMinutes * 60);
+    }
+    return params;
+  }, [breakMinutes, duration, multiSession, sessionCount]);
+
   const startFocus = useCallback(() => {
-    router.push({
-      pathname: '/focus',
-      params: multiSession
-        ? { seconds: String(duration), sessions: String(sessionCount), breakSec: String(breakMinutes * 60) }
-        : { seconds: String(duration) },
-    });
-  }, [breakMinutes, duration, multiSession, router, sessionCount]);
+    router.push({ pathname: '/focus', params: focusParams });
+  }, [focusParams, router]);
+
+  // Beraber Odak: aynı ayarlarla arkadaşa davet.
+  const { open: openDuoInvite, sheet: duoInviteSheet } = useDuoInvite();
+  const startDuo = useCallback(() => {
+    openDuoInvite({ plan: roomPlanFromFocusParams(focusParams), soloParams: focusParams, source: 'home' });
+  }, [focusParams, openDuoInvite]);
 
   // Gunluk istatistik hesaplamalari
   const todayPomodoroMinutes = summary?.todayMinutes ?? aiContext?.studyStats?.todayMinutes ?? 0;
@@ -580,6 +592,16 @@ export default function Home() {
         </View>
 
         <NeonButton label="Çalışmaya Başla" icon="play" color={Accent} size="lg" full onPress={startFocus} />
+        <GhostButton label="Arkadaşınla Çalış" icon="people-outline" color={Accent} full onPress={startDuo} />
+        <PressScale onPress={() => router.push('/beraber')} scaleTo={0.97} hitSlop={6} style={styles.joinLink}>
+          <Txt variant="small" color={Palette.textDim} center>
+            Davet kodun mu var?{' '}
+            <Txt variant="smallStrong" color={Accent}>
+              Koda katıl
+            </Txt>
+          </Txt>
+        </PressScale>
+        {duoInviteSheet}
       </View>
 
       {/* Otomatik Gunluk Koçum Onerileri */}
@@ -881,6 +903,10 @@ function MiniTaskCard({ task }: { task: Task }) {
 }
 
 const styles = StyleSheet.create({
+  joinLink: {
+    alignSelf: 'center',
+    paddingVertical: 2,
+  },
   flex: { flex: 1 },
   topBar: {
     flexDirection: 'row',

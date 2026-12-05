@@ -7,6 +7,8 @@ import { Alert, Platform, StyleSheet, View } from 'react-native';
 import { NeonButton, PressScale } from '@/components/button';
 import { Screen, ScreenHeader } from '@/components/screen';
 import { Card, ProgressBar, Txt } from '@/components/ui';
+import { useDuoInvite } from '@/features/duo/invite-sheet';
+import { roomPlanFromFocusParams } from '@/features/duo/room';
 import { MonthCalendar, type DayMarker } from '@/features/study-plan/month-calendar';
 import { PLAN_KIND_ICON, PlanItemSheet } from '@/features/study-plan/plan-item-sheet';
 import { buildPlanFormOptions } from '@/features/study-plan/plan-options';
@@ -265,6 +267,21 @@ function StudyPlanContent({ student }: { student: Student }) {
     [router]
   );
 
+  // Beraber Odak: plan arkadaşa davet olarak gider; ilerleme yine bu plana yazılır.
+  const { open: openDuoInvite, sheet: duoInviteSheet } = useDuoInvite();
+  const startDuo = useCallback(
+    (item: StudyPlanItem) => {
+      const params = planItemFocusParams(item);
+      openDuoInvite({
+        plan: roomPlanFromFocusParams(params, planItemTitle(item)),
+        hostParams: { planItemId: item.id },
+        soloParams: params,
+        source: 'study_plan',
+      });
+    },
+    [openDuoInvite]
+  );
+
   const isPastDay = selectedKey < todayKey;
   const isToday = selectedKey === todayKey;
 
@@ -336,6 +353,7 @@ function StudyPlanContent({ student }: { student: Student }) {
               onToggle={() => toggleDone(item)}
               onEdit={() => openEdit(item)}
               onStart={() => startFocus(item)}
+              onStartDuo={() => startDuo(item)}
             />
           ))}
 
@@ -368,6 +386,8 @@ function StudyPlanContent({ student }: { student: Student }) {
           onDelete={handleDelete}
         />
       ) : null}
+
+      {duoInviteSheet}
     </Screen>
   );
 }
@@ -382,11 +402,14 @@ const PlanItemCard = React.memo(function PlanItemCard({
   onToggle,
   onEdit,
   onStart,
+  onStartDuo,
 }: {
   item: StudyPlanItem;
   onToggle: () => void;
   onEdit: () => void;
   onStart: () => void;
+  /** Arkadaşla Beraber Odak daveti. */
+  onStartDuo: () => void;
 }) {
   const color = planColor(item);
   const title = planItemTitle(item);
@@ -458,6 +481,21 @@ const PlanItemCard = React.memo(function PlanItemCard({
             </View>
           ) : null}
           <View style={styles.flex} />
+          {!item.done ? (
+            <PressScale
+              onPress={onStartDuo}
+              scaleTo={0.94}
+              hitSlop={6}
+              accessibilityLabel={`${title} planını arkadaşınla beraber çalış`}
+            >
+              <View style={[styles.duoBtn, { borderColor: color }]}>
+                <Ionicons name="people-outline" size={13} color={Palette.text} />
+                <Txt variant="tiny" color={Palette.text}>
+                  Beraber
+                </Txt>
+              </View>
+            </PressScale>
+          ) : null}
           {!item.done ? (
             <PressScale onPress={onStart} scaleTo={0.94} hitSlop={6} accessibilityLabel={`${title} planını başlat`}>
               <View style={[styles.startBtn, { backgroundColor: color }]}>
@@ -610,6 +648,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: pillRadius(30),
+  },
+  duoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: pillRadius(30),
+    borderWidth: Border.thin,
+    backgroundColor: Palette.surface,
   },
   progressRow: {
     flexDirection: 'row',

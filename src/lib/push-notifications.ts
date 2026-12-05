@@ -7,7 +7,12 @@ import { DetailAccent } from '@/theme/tokens';
 
 import { registerPushToken } from './api';
 import { logHandledError } from './crash-reporter';
-import { FOCUS_PLAN_NOTIFICATION_TYPE, hrefForPush, type PushPayload } from './notification-route';
+import {
+  DUO_JOINED_NOTIFICATION_TYPE,
+  FOCUS_PLAN_NOTIFICATION_TYPE,
+  hrefForPush,
+  type PushPayload,
+} from './notification-route';
 
 /**
  * `expo-notifications` paketini import etmek bile yan etkili modullerini
@@ -182,9 +187,9 @@ export function useNotificationRouting(): void {
       notification: { request: { identifier: string; content: { data?: unknown } } };
     }) => {
       const data = (response.notification.request.content.data ?? {}) as PushPayload;
-      // Odak planı bildirimi yalnızca uygulamayı öne getirir; sayaç ekranının
-      // üstüne başka bir ekran açılmasın.
-      if (data.type === FOCUS_PLAN_NOTIFICATION_TYPE) return;
+      // Odak planı ve "arkadaşın katıldı" bildirimi yalnızca uygulamayı öne
+      // getirir; sayaç ekranının ya da açık davetin üstüne başka ekran açılmasın.
+      if (data.type === FOCUS_PLAN_NOTIFICATION_TYPE || data.type === DUO_JOINED_NOTIFICATION_TYPE) return;
 
       const key = response.notification.request.identifier;
       if (handledResponses.has(key)) return;

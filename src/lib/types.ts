@@ -379,3 +379,87 @@ export type AiChatResponse = {
   geminiUsed: boolean;
 };
 
+
+// -----------------------------------------------------------------------------
+// Beraber Odak (arkadaşla aynı planı aynı anda çalışma)
+// -----------------------------------------------------------------------------
+
+/** waiting: davet açık · active: ikisi de içeride · ended: bitti/kapandı · expired: davet süresi doldu. */
+export type FocusRoomStatus = 'waiting' | 'active' | 'ended' | 'expired';
+
+/** Katılımcının o anki durumu (arkadaşının kartında gösterilir). */
+export type FocusRoomPhase = 'waiting' | 'work' | 'break' | 'paused' | 'done' | 'left';
+
+export type FocusRoomReactionKind = 'super' | 'fire' | 'keepGoing';
+
+export type FocusRoomPlan = {
+  title: string;
+  /** Her oturumun süresi (saniye), sırayla. */
+  sessionSecs: number[];
+  breakSec: number;
+  labels: string[] | null;
+  totalWorkSec: number;
+};
+
+/** Odadaki bir katılımcı. Arkadaşa yalnızca adı, seviyesi ve odak durumu gider. */
+export type FocusRoomMember = {
+  name: string;
+  level: number;
+  levelTitle: string;
+  character: string;
+  phase: FocusRoomPhase;
+  session: number;
+  /** Sunucu saatine göre şu an kalan süre (saniye). */
+  remainingSec: number;
+  /** Son 30 sn içinde haber verdi ve uygulamadan çıkmadı. */
+  online: boolean;
+  lastSeenSec: number;
+  /** Planı sonuna kadar bitirdi (sunucu süreleri doğruladı). */
+  completed: boolean;
+  /** Planı yarıda bırakıp ayrıldı. */
+  left: boolean;
+  focusMinutes: number;
+  /** Beraber bonusu verildiyse kazanılan XP (günlük sınır dolduysa 0). */
+  bonusXp: number | null;
+};
+
+export type FocusRoomReaction = {
+  id: number;
+  fromMe: boolean;
+  kind: FocusRoomReactionKind;
+  at: string;
+};
+
+export type FocusRoom = {
+  id: number;
+  /** Yalnızca davet açıkken dolu. */
+  code: string | null;
+  status: FocusRoomStatus;
+  isHost: boolean;
+  plan: FocusRoomPlan;
+  expiresAt: string | null;
+  startedAt: string | null;
+  me: FocusRoomMember | null;
+  partner: FocusRoomMember | null;
+  reactions: FocusRoomReaction[];
+  /** İkisi de bitirdi, beraber bonusu dağıtıldı. */
+  duoBonus: boolean;
+  /** Bu iki arkadaşın beraber bonusu aldığı farklı gün sayısı. */
+  togetherDays: number | null;
+  serverTime: string;
+};
+
+export type FocusRoomInvite = {
+  id: number;
+  code: string;
+  host: { name: string; level: number; levelTitle: string; character: string };
+  plan: FocusRoomPlan;
+  expiresAt: string | null;
+};
+
+export type FocusRoomPlanInput = {
+  title: string;
+  sessionSecs: number[];
+  breakSec: number;
+  labels?: string[];
+};

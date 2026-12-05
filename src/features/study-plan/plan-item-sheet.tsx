@@ -4,23 +4,21 @@ import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, TextInpu
 
 import { GhostButton, IconButton, NeonButton, PressScale } from '@/components/button';
 import { Txt } from '@/components/ui';
-import { MAX_PLAN_SESSIONS, MIN_PLAN_SESSIONS, describePlan } from '@/features/focus/plan';
+import { MAX_PLAN_SESSIONS, MIN_PLAN_SESSIONS } from '@/features/focus/plan';
 import { topicsForSubject, type PlanFormOptions } from '@/features/study-plan/plan-options';
 import { SelectField } from '@/features/study-plan/select-field';
 import {
   PLAN_BREAK_OPTIONS,
   SESSION_MINUTE_OPTIONS,
-  TOTAL_MINUTE_OPTIONS,
   defaultTotalMinutes,
-  describeSuggestion,
   suggestSessionTechnique,
 } from '@/features/study-plan/session-technique';
 import {
   PLAN_EXAMS,
   PLAN_KIND_LABEL,
   addDaysToKey,
+  formatMinutes,
   formatPlanDate,
-  toDateKey,
   type PlanDraft,
   type PlanExam,
   type PlanKind,
@@ -55,17 +53,11 @@ function formKind(kind: PlanKind | undefined): PlanKind | null {
   return kind === 'tekrar' || kind === 'diger' ? 'konu' : kind;
 }
 
-/** "1 sa", "1,5 sa", "30 dk" */
-function totalLabel(minutes: number): string {
-  if (minutes < 60) return `${minutes} dk`;
-  const hours = minutes / 60;
-  return `${Number.isInteger(hours) ? hours : String(hours).replace('.', ',')} sa`;
-}
-
 /**
  * Plan oluşturma / düzenleme sayfası. Öğrenci önce ne yapacağını seçer
  * (Pomodoro kişisel çalışma, konu, soru, deneme), sonra kategoriye göre
  * ayrıntıyı, en son oturum tekniğini (Koçum önerir, öğrenci değiştirebilir).
+ * Toplam çalışma süresi oturum süresi × oturum sayısından hesaplanır.
  * Her açılışta yeniden monte edilir (çağıran `key` verir).
  */
 export function PlanItemSheet({
@@ -114,7 +106,8 @@ export function PlanItemSheet({
   const [exam, setExam] = useState<PlanExam | null>(editing?.exam ?? options.examChoices[0] ?? null);
   const [openField, setOpenField] = useState<OpenField>(null);
 
-  const [total, setTotal] = useState<number | null>(initialTotal);
+  // Öğrenci oturum ayarlarına dokunmadıkça tür değişince Koçum önerisi bu süreye göre yeniden kurulur.
+  const [suggestionBase, setSuggestionBase] = useState<number | null>(initialTotal);
   const [sessionMinutes, setSessionMinutes] = useState(initialTechnique.sessionMinutes);
   const [sessions, setSessions] = useState(initialTechnique.sessions);
   const [breakMinutes, setBreakMinutes] = useState(initialTechnique.breakMinutes);
@@ -142,7 +135,7 @@ export function PlanItemSheet({
     [sessionMinutes]
   );
 
-  /** Toplam süre seçiliyse (öğrenci elle değiştirmediyse) Koçum'un önerisi uygulanır. */
+  /** Öğrenci elle değiştirmediyse Koçum'un önerisi uygulanır. */
   const applySuggestion = (minutes: number, forKind: PlanKind) => {
     const tech = suggestSessionTechnique(minutes, forKind);
     setSessionMinutes(tech.sessionMinutes);
@@ -153,15 +146,10 @@ export function PlanItemSheet({
   const chooseKind = (next: PlanKind) => {
     setKind(next);
     setOpenField(null);
-    if (total !== null) applySuggestion(total, next);
+    if (suggestionBase !== null) applySuggestion(suggestionBase, next);
   };
 
-  const chooseTotal = (minutes: number) => {
-    setTotal(minutes);
-    applySuggestion(minutes, kind ?? 'pomodoro');
-  };
-
-  const suggestion = total !== null ? suggestSessionTechnique(total, kind ?? 'pomodoro') : null;
+  const studyMinutes = sessionMinutes * sessions;
 
   // Eksik bilgi: "Planla" düğmesinin üstünde ne gerektiği yazar.
   let missing: string | null = null;
@@ -393,7 +381,7 @@ export function PlanItemSheet({
                 </>
               ) : null}
 
-              {/* Oturum tekniği: toplam süre → oturum süresi → oturum sayısı → mola */}
+              {/* Oturum tekniği: oturum süresi → oturum sayısı → mola → toplam çalışma */}
               {needsTechnique ? (
                 <View style={styles.techCard}>
                   <View style={styles.techHead}>
@@ -408,23 +396,6 @@ export function PlanItemSheet({
                     </View>
                   </View>
 
-                  <Field label={date === toDateKey(new Date()) ? 'Bugün ne kadar çalışacaksın?' : 'O gün ne kadar çalışacaksın?'}>
-                    <View style={styles.wrapRow}>
-                      {TOTAL_MINUTE_OPTIONS.map((m) => (
-                        <Chip key={m} label={totalLabel(m)} selected={total === m} onPress={() => chooseTotal(m)} />
-                      ))}
-                    </View>
-                  </Field>
-
-                  {total !== null && suggestion ? (
-                    <View style={styles.suggestion}>
-                      <Ionicons name="sparkles" size={14} color={DetailAccent} />
-                      <Txt variant="tiny" color={Palette.text} style={styles.flex}>
-                        {`Koçum önerisi: ${describeSuggestion(total, suggestion)}`}
-                      </Txt>
-                    </View>
-                  ) : null}
-
                   <Field label="Oturum süresi">
                     <View style={styles.wrapRow}>
                       {sessionOptions.map((m) => (
@@ -434,7 +405,7 @@ export function PlanItemSheet({
                           selected={sessionMinutes === m}
                           onPress={() => {
                             setSessionMinutes(m);
-                            setTotal(null);
+                            setSuggestionBase(null);
                           }}
                         />
                       ))}
@@ -455,7 +426,7 @@ export function PlanItemSheet({
                       style={sessions <= MIN_PLAN_SESSIONS ? styles.counterDisabled : undefined}
                       onPress={() => {
                         setSessions((n) => Math.max(MIN_PLAN_SESSIONS, n - 1));
-                        setTotal(null);
+                        setSuggestionBase(null);
                       }}
                     />
                     <Txt variant="section" center style={styles.count}>
@@ -469,7 +440,7 @@ export function PlanItemSheet({
                       style={sessions >= MAX_PLAN_SESSIONS ? styles.counterDisabled : undefined}
                       onPress={() => {
                         setSessions((n) => Math.min(MAX_PLAN_SESSIONS, n + 1));
-                        setTotal(null);
+                        setSuggestionBase(null);
                       }}
                     />
                   </View>
@@ -484,7 +455,7 @@ export function PlanItemSheet({
                             selected={breakMinutes === m}
                             onPress={() => {
                               setBreakMinutes(m);
-                              setTotal(null);
+                              setSuggestionBase(null);
                             }}
                           />
                         ))}
@@ -492,14 +463,20 @@ export function PlanItemSheet({
                     </Field>
                   ) : null}
 
-                  <View style={styles.summaryRow}>
-                    <Ionicons
-                      name={sessions > 1 ? 'git-network-outline' : 'timer-outline'}
-                      size={14}
-                      color={Palette.textFaint}
-                    />
-                    <Txt variant="tiny" color={Palette.textDim} style={styles.flex}>
-                      {describePlan({ workSec: sessionMinutes * 60, sessions, breakSec: breakMinutes * 60 })}
+                  <View style={styles.totalRow}>
+                    <View style={styles.totalIcon}>
+                      <Ionicons name="hourglass-outline" size={18} color={DetailAccent} />
+                    </View>
+                    <View style={styles.flex}>
+                      <Txt variant="smallStrong">Toplam çalışma süresi</Txt>
+                      <Txt variant="tiny" color={Palette.textDim}>
+                        {sessions > 1
+                          ? `${sessions} oturum × ${sessionMinutes} dk · aralarda ${breakMinutes} dk mola`
+                          : `Tek oturum · ${sessionMinutes} dk`}
+                      </Txt>
+                    </View>
+                    <Txt variant="section" color={Palette.text}>
+                      {formatMinutes(studyMinutes)}
                     </Txt>
                   </View>
                 </View>
@@ -764,16 +741,6 @@ const styles = StyleSheet.create({
     borderRadius: pillRadius(22),
     backgroundColor: Palette.orangeSoft,
   },
-  suggestion: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    padding: Space.sm,
-    borderRadius: Radius.sm,
-    backgroundColor: Palette.surface,
-    borderWidth: Border.thin,
-    borderColor: 'rgba(251, 174, 117, 0.45)',
-  },
   wrapRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -802,13 +769,21 @@ const styles = StyleSheet.create({
   count: {
     minWidth: 26,
   },
-  summaryRow: {
+  totalRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingTop: Space.sm,
+    gap: Space.sm,
+    paddingTop: Space.md,
     borderTopWidth: Border.thin,
     borderTopColor: Palette.border,
+  },
+  totalIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Palette.orangeSoft,
   },
   deleteRow: {
     flexDirection: 'row',
