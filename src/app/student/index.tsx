@@ -12,7 +12,6 @@ import { FocusRing } from '@/components/focus-ring';
 import { MenuButton, NotificationBell } from '@/components/header-actions';
 import { RaccoonIcon } from '@/components/raccoon-icon';
 import { Screen } from '@/components/screen';
-import { TodayStudyCard } from '@/components/today-study-card';
 import { Card, IconBubble, ProgressBar, SectionLabel, Txt } from '@/components/ui';
 import { useDuoInvite } from '@/features/duo/invite-sheet';
 import { roomPlanFromFocusParams } from '@/features/duo/room';
@@ -26,20 +25,19 @@ import {
 import { syncStudyPlanReminders } from '@/features/study-plan/plan-reminders';
 import { computeDailyStep, isActivated } from '@/lib/activation';
 import { getPaywallVariant, trackEvent } from '@/lib/analytics';
-import { getAiCoachContext, getCurriculumProgress, getSummary, getTasks, getUpcomingLessons, requestAiCoachTask } from '@/lib/api';
+import { getAiCoachContext, getSummary, getTasks, getUpcomingLessons, requestAiCoachTask } from '@/lib/api';
 import { CacheKeys, CacheTTL, getCachedData, setCachedData } from '@/lib/cache';
 import { clockFormat, formatLessonDateTime } from '@/lib/date';
 import { useErrorDialog } from '@/lib/error-dialog';
-import { hasIncompleteCurriculumTopics, loadExtraCompletedTopics } from '@/lib/maarif-curriculum';
 import { getExamTrack } from '@/lib/mock-exams';
+import { useNotificationCenter } from '@/lib/notification-center';
 import { useSyncRoutineReminders } from '@/lib/routine-reminders';
 import { useSession, useStudent } from '@/lib/session';
-import { loadStudyPlan, planItemTitle, sortPlanItems, toDateKey, type StudyPlanItem } from '@/lib/study-plan';
+import { loadStudyPlan } from '@/lib/study-plan';
 import { isNoExamStudent } from '@/lib/student-mode';
 import { useSubscription } from '@/lib/subscription';
 import { categoryColor, categoryIcon, taskGoalLabel } from '@/lib/task-categories';
 import type { AiCoachContext, AiDailyRecommendation, PrivateLesson, StudentSummary, Task } from '@/lib/types';
-import { isMezunStudent, isYksStudent } from '@/lib/yks-curriculum';
 import { Accent, Border, DetailAccent, Palette, Radius, Space, pillRadius } from '@/theme/tokens';
 
 const DURATIONS = [
@@ -75,6 +73,7 @@ export default function Home() {
   const { refresh } = useSession();
   const { showError } = useErrorDialog();
   const { isPro, presentPaywall } = useSubscription();
+  const { curriculumReminderNeeded, refresh: refreshNotifications } = useNotificationCenter();
 
   const [duration, setDuration] = useState(DURATIONS[0].seconds);
   /** Arka arkaya kaç oturum; 1'den fazlaysa aralarda mola verilir. */
@@ -86,9 +85,6 @@ export default function Home() {
   const [aiContext, setAiContext] = useState<AiCoachContext | null>(null);
   const [assigningRecId, setAssigningRecId] = useState<string | null>(null);
   const [assignedRecIds, setAssignedRecIds] = useState<Record<string, boolean>>({});
-  const [showCurriculumPrompt, setShowCurriculumPrompt] = useState(false);
-  const [todayPlan, setTodayPlan] = useState<StudyPlanItem[]>([]);
-  const [curriculumPromptDismissed, setCurriculumPromptDismissed] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [draft, setDraft] = useState(DURATIONS[0].seconds);
   /** Halka bu ekranda ilerleme degil, secilen sureyi gosteren dekoratif bir cerceve. */
@@ -121,23 +117,16 @@ export default function Home() {
 
   // 2. Taze verileri arka planda paralel cek ve onbellegi guncelle (Stale-While-Revalidate)
   const load = useCallback(async () => {
-    // Bugünkü çalışma planı cihazdan okunur; diğer isteklerden bağımsız, beklemeden.
+    // Yeni güne geçildiyse sabah/akşam çalışma planı hatırlatmaları önümüzdeki 7 güne yeniden kurulur.
     void loadStudyPlan(student?.id).then((plan) => {
-      const today = toDateKey(new Date());
-      setTodayPlan(sortPlanItems(plan.filter((item) => item.date === today)));
-      // Yeni güne geçildiyse sabah/akşam plan hatırlatmaları önümüzdeki 7 güne yeniden kurulur.
       void syncStudyPlanReminders(plan);
     });
     try {
-      const [tasksRes, summaryRes, aiCtxRes, lessonsRes, curriculumRes] = await Promise.allSettled([
+      const [tasksRes, summaryRes, aiCtxRes, lessonsRes] = await Promise.allSettled([
         getTasks('day'),
         getSummary(),
         getAiCoachContext(),
         getUpcomingLessons(1),
-        Promise.all([
-          getCurriculumProgress(student),
-          loadExtraCompletedTopics(student?.id),
-        ]),
       ]);
 
       if (tasksRes.status === 'fulfilled') {
@@ -162,18 +151,6 @@ export default function Home() {
         setNextLesson(lesson);
         void setCachedData(CacheKeys.HOME_NEXT_LESSON, lesson, CacheTTL.MINUTE_15);
       }
-
-      if (curriculumRes.status === 'fulfilled') {
-        const [prog, extra] = curriculumRes.value;
-        // Mezunun ve sınava hazırlanmayanın okul konusu yok; onlara okul müfredatı hatırlatması gösterilmez.
-        setShowCurriculumPrompt(
-          !isMezunStudent(student?.grade) &&
-            !isNoExamStudent(student?.grade) &&
-            hasIncompleteCurriculumTopics(student?.grade, prog, extra)
-        );
-      } else {
-        setShowCurriculumPrompt(false);
-      }
     } catch {
       // Beklenmeyen genel hata ekrani kilitlemesin
     }
@@ -184,12 +161,13 @@ export default function Home() {
       // Sekmeye her donuldugunde gunluk gorevleri ve AI baglamini aninda tazele;
       // kullanici profilini (GET /me) ise gereksiz ag trafigini onlemek icin 10 sn aralikla tazele.
       void load();
+      refreshNotifications();
       const now = Date.now();
       if (now - lastLoadAt.current > 10000) {
         lastLoadAt.current = now;
         void refresh();
       }
-    }, [load, refresh])
+    }, [load, refresh, refreshNotifications])
   );
 
   const openPicker = useCallback(() => {
@@ -238,21 +216,8 @@ export default function Home() {
     openDuoInvite({ plan: roomPlanFromFocusParams(focusParams), soloParams: focusParams, source: 'home' });
   }, [focusParams, openDuoInvite]);
 
-  // Gunluk istatistik hesaplamalari
+  // Gunluk odak suresi
   const todayPomodoroMinutes = summary?.todayMinutes ?? aiContext?.studyStats?.todayMinutes ?? 0;
-  const todayQuestions = tasks.reduce((sum, task) => {
-    if (task.category === 'question') {
-      const count = (task.correctCount || 0) + (task.wrongCount || 0);
-      return sum + (count > 0 ? count : (task.done || 0));
-    }
-    return sum;
-  }, 0);
-  const todayCorrect = tasks.reduce((sum, task) => {
-    if (task.category === 'question') {
-      return sum + (task.correctCount || 0);
-    }
-    return sum;
-  }, 0);
 
   // Aktivasyon: ilk değeri görmeyen öğrenciye tek bir net adım, görene günün tek adımı (seri).
   const activated = isActivated(student);
@@ -286,7 +251,7 @@ export default function Home() {
   useSyncRoutineReminders(student, {
     tasks,
     pomodoroMinutesToday: todayPomodoroMinutes,
-    hasIncompleteTopics: showCurriculumPrompt,
+    hasIncompleteTopics: curriculumReminderNeeded,
   });
 
   const activeProgressEntry = useMemo(() => {
@@ -307,17 +272,6 @@ export default function Home() {
   const noExam = isNoExamStudent(student.grade);
   const gradeLabel = aiContext?.student?.grade ?? student.grade ?? '8. Sınıf';
   const pendingCount = tasks.filter((t) => t.completedAt === null).length;
-  const isYks = isYksStudent(student.grade);
-  const isMezun = isMezunStudent(student.grade);
-
-  const todayPlanDone = todayPlan.filter((item) => item.done).length;
-  const nextPlanItem = todayPlan.find((item) => !item.done);
-  const todayPlanSubtitle =
-    todayPlan.length === 0
-      ? 'Bugün için plan yok · Takvimden hangi gün ne çalışacağını planla'
-      : nextPlanItem
-        ? `Bugün ${todayPlanDone}/${todayPlan.length} plan bitti · Sıradaki: ${nextPlanItem.time ? `${nextPlanItem.time} ` : ''}${planItemTitle(nextPlanItem)}`
-        : `Bugünkü ${todayPlan.length} planın hepsini bitirdin, harika!`;
 
   const recSubject =
     aiContext?.weakTopics?.[0]?.subject ??
@@ -435,7 +389,7 @@ export default function Home() {
       }
 
       if (rec.actionType === 'open_study_plan') {
-        router.push('/study-plan');
+        router.push('/student/study-plan');
         return;
       }
 
@@ -479,6 +433,7 @@ export default function Home() {
           step={dailyStep}
           onStartFocus={(minutes) => startStepFocus(minutes, 'home_daily_step')}
           onSendQuestion={() => openQuestionCamera('home_daily_step')}
+          onOpenStats={() => router.push('/stats')}
         />
       ) : (
         <FirstStepCard
@@ -487,52 +442,6 @@ export default function Home() {
           onSendQuestion={() => openQuestionCamera('home_first_step')}
         />
       )}
-
-      {/* Eksik Konu İlerleme Uyarısı — ilk adım atılana kadar tek bir net öneri kalsın */}
-      {activated && showCurriculumPrompt && !curriculumPromptDismissed && (
-        <PressScale
-          onPress={() =>
-            // 12. sınıfta Derslerim TYT sekmesiyle açılır; bu uyarı okul konuları içindir.
-            isYks ? router.push({ pathname: '/subjects', params: { tab: 'school' } }) : router.push('/subjects')
-          }
-          scaleTo={0.98}
-        >
-          <Card style={styles.curriculumPromptCard}>
-            <View style={styles.curriculumPromptHeader}>
-              <View style={styles.curriculumPromptIconWrap}>
-                <Ionicons name="bookmark" size={18} color={DetailAccent} />
-              </View>
-              <View style={styles.flex}>
-                <Txt variant="smallStrong" color={Palette.text}>
-                  Konu İlerlemeni Tamamla
-                </Txt>
-                <Txt variant="tiny" color={Palette.textDim} style={styles.curriculumPromptText}>
-                  Koçunun sana daha doğru ödev atayabilmesi için lütfen zorunlu derslerden en az 2. konuya kadar işaretle.
-                </Txt>
-              </View>
-              <PressScale
-                onPress={() => setCurriculumPromptDismissed(true)}
-                hitSlop={10}
-                style={styles.curriculumPromptCloseBtn}
-              >
-                <Ionicons name="close" size={18} color={Palette.textDim} />
-              </PressScale>
-            </View>
-            <View style={styles.curriculumPromptActionRow}>
-              <Txt variant="smallStrong" color={Accent}>
-                Konuları İşaretle →
-              </Txt>
-            </View>
-          </Card>
-        </PressScale>
-      )}
-
-      {/* Gunluk Calisma Ozeti Karti */}
-      <TodayStudyCard
-        pomodoroMinutes={todayPomodoroMinutes}
-        questionsSolved={todayQuestions}
-        correctCount={todayCorrect}
-      />
 
       {/* Odak zamani secici */}
       <PressScale onPress={openPicker} scaleTo={0.98}>
@@ -786,56 +695,6 @@ export default function Home() {
           </View>
         )}
       </View>
-
-      {/* Çalışma Planım — bugünkü planın özeti */}
-      <PressScale onPress={() => router.push('/study-plan')}>
-        <Card accent={Accent} style={styles.quickCard}>
-          <IconBubble name="calendar-number" color={DetailAccent} size={48} />
-          <View style={styles.flex}>
-            <Txt variant="bodyStrong">Çalışma Planım</Txt>
-            <Txt variant="tiny" color={Palette.textDim} numberOfLines={2}>
-              {todayPlanSubtitle}
-            </Txt>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={Palette.textFaint} />
-        </Card>
-      </PressScale>
-
-      {/* Derslerim ve Maarif Müfredat Konu Takibi — sınava hazırlanmayana gösterilmez */}
-      {noExam ? null : (
-      <PressScale onPress={() => router.push('/subjects')}>
-        <Card accent={Accent} style={styles.quickCard}>
-          <IconBubble name="book" color={DetailAccent} size={48} />
-          <View style={styles.flex}>
-            <Txt variant="bodyStrong">
-              {isMezun ? 'TYT ve AYT Konu Takibi' : isYks ? 'Derslerim ve YKS Konu Takibi' : 'Derslerim ve Konu Takibi'}
-            </Txt>
-            <Txt variant="tiny" color={Palette.textDim}>
-              {isMezun
-                ? 'TYT ve AYT konularını bitirdikçe işaretle, ne kadar kaldığını gör'
-                : isYks
-                  ? 'TYT ve AYT konularını bitirdikçe işaretle, okul müfredatını da takip et'
-                  : `${gradeLabel} Maarif müfredatı, okulda geldiğin konular ve soru analizlerin`}
-            </Txt>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={Palette.textFaint} />
-        </Card>
-      </PressScale>
-      )}
-
-      {/* Hizli soru sor — ucretsiz kullanicinin da gunluk soru hakki var; paywall yok */}
-      <PressScale onPress={() => router.push('/student/questions')}>
-        <Card accent={Accent} style={styles.quickCard}>
-          <IconBubble name="camera" color={DetailAccent} size={48} />
-          <View style={styles.flex}>
-            <Txt variant="bodyStrong">Hızlı Soru Sor</Txt>
-            <Txt variant="tiny" color={Palette.textDim}>
-              Sorunu çek, üstüne çiz, hocana gönder
-            </Txt>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={Palette.textFaint} />
-        </Card>
-      </PressScale>
 
       {/* Yaklasan ozel ders — sınava hazırlanmayana Özel Derslerim gösterilmez */}
       {nextLesson && !noExam ? (
@@ -1164,41 +1023,6 @@ const styles = StyleSheet.create({
   modalActions: {
     flexDirection: 'row',
     gap: Space.md,
-  },
-  curriculumPromptCard: {
-    padding: Space.md,
-    borderRadius: Radius.md,
-    borderWidth: 1.5,
-    borderColor: DetailAccent + '60',
-    backgroundColor: Palette.surfaceHi,
-    gap: Space.xs,
-  },
-  curriculumPromptHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: Space.sm,
-  },
-  curriculumPromptIconWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: DetailAccent + '20',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  curriculumPromptText: {
-    marginTop: 2,
-    lineHeight: 16,
-  },
-  curriculumPromptCloseBtn: {
-    padding: 4,
-    marginLeft: Space.xs,
-  },
-  curriculumPromptActionRow: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    marginTop: 2,
   },
   proLockedCard: {
     gap: Space.md,

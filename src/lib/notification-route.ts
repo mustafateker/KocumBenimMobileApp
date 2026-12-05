@@ -50,7 +50,7 @@ const ROUTES: Record<string, Href> = {
   pomodoro_reminder: '/student',
   mock_exam_reminder: '/mock-exams',
   curriculum_reminder: '/subjects',
-  [STUDY_PLAN_NOTIFICATION_TYPE]: '/study-plan',
+  [STUDY_PLAN_NOTIFICATION_TYPE]: '/student/study-plan',
   // Beraber bonusu: XP ve seviye profilde görünür.
   duo_bonus: '/student/profile',
   [DUO_JOINED_NOTIFICATION_TYPE]: '/student',

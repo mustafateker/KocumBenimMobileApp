@@ -96,10 +96,12 @@ export function DailyStepCard({
   step,
   onStartFocus,
   onSendQuestion,
+  onOpenStats,
 }: {
   step: DailyStep;
   onStartFocus: (minutes: number) => void;
   onSendQuestion: () => void;
+  onOpenStats?: () => void;
 }) {
   const { title, subtitle } = headerText(step);
   const progress = Math.min(1, step.minutes / DAILY_STEP_MINUTES);
@@ -206,6 +208,19 @@ export function DailyStepCard({
           </View>
         </>
       )}
+
+      {onOpenStats ? (
+        <View style={styles.statsLinkRow}>
+          <PressScale onPress={onOpenStats} scaleTo={0.96} hitSlop={8} accessibilityLabel="İstatistiklerimi gör">
+            <View style={styles.statsLink}>
+              <Txt size={12} lineHeight={16} weight="semibold" color={Palette.textDim}>
+                İstatistiklerimi gör
+              </Txt>
+              <Ionicons name="chevron-forward" size={13} color={Palette.textDim} />
+            </View>
+          </PressScale>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -369,5 +384,16 @@ const styles = StyleSheet.create({
   },
   stepActions: {
     gap: 2,
+  },
+  statsLinkRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: -4,
+  },
+  statsLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingVertical: 2,
   },
 });
