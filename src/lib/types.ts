@@ -27,6 +27,8 @@ export type Student = {
   /** Her ders için öğrencinin okulda şu an geldiği son konu: { "Matematik": "Kareköklü İfadeler", ... } */
   curriculumProgress?: Record<string, string>;
   onboardingCompletedAt: string | null;
+  /** İlk değer anı (ilk odak, ilk soru ya da ilk tamamlanan görev); null ise öğrenci henüz başlamadı. */
+  firstValueAt?: string | null;
 
   xp: number;
   streak: number;
@@ -168,6 +170,16 @@ export type Question = {
   resolvedByStudent: boolean;
   createdAt: string;
   answeredAt: string | null;
+};
+
+/** `GET /questions/eta`: sorunun tahmini cevap süresi (son 30 günün medyanı). */
+export type QuestionEta = {
+  /** coach: öğrencinin koçu var; pool: koçu yok, soru ortak havuzda. */
+  scope: 'coach' | 'pool';
+  coachName: string | null;
+  /** Yeterli veri yoksa null; istemci süre göstermez. */
+  medianMinutes: number | null;
+  sampleSize: number;
 };
 
 export type NotificationType =

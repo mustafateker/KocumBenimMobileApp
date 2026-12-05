@@ -71,7 +71,18 @@ export default function AiCoachScreen() {
   const student = useStudent();
   const insets = useSafeAreaInsets();
   const listRef = useRef<FlatList<AiChatMessage>>(null);
-  const { isPro, presentPaywall } = useSubscription();
+  const { isPro, presentPaywall, openProOffer } = useSubscription();
+
+  /** Gunluk Koçum hakki bitti: once baglama ozel fayda sayfasi (A/B), sonra paywall. */
+  const offerProForAi = useCallback(async () => {
+    const status = await getAiQuotaStatus(false);
+    return openProOffer('ai_quota', {
+      title: status.used > 0 ? `Bugün ${status.used} Koçum mesajını kullandın` : 'Bugünkü Koçum hakların bitti',
+      subtitle: "Yarın yeni hakların gelir. Pro ile Koçum'la istediğin kadar konuş.",
+      primaryBenefit: 'ai',
+      dismissLabel: 'Yarın devam ederim',
+    });
+  }, [openProOffer]);
 
   const [context, setContext] = useState<AiCoachContext | null>(null);
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
@@ -155,10 +166,10 @@ export default function AiCoachScreen() {
         setRemainingAi(status.remaining);
         setRemainingAdUnlocks(status.remainingAdUnlocks);
 
-        // Reklam hakki bittiyse veya reklam hazir degilse ara popup gostermeden direkt Paywall'a git
+        // Reklam hakki bittiyse veya reklam hazir degilse Pro teklifine gec
         if (status.remainingAdUnlocks <= 0 || !isRewardedAdReady()) {
           preloadRewardedAd(false);
-          const upgraded = await presentPaywall();
+          const upgraded = await offerProForAi();
           if (!upgraded) return;
           setRemainingAi(Infinity);
           effectivePro = true;
@@ -181,7 +192,7 @@ export default function AiCoachScreen() {
         setRemainingAdUnlocks(status.remainingAdUnlocks);
         if (status.remainingAdUnlocks <= 0 || !isRewardedAdReady()) {
           preloadRewardedAd(false);
-          await presentPaywall();
+          await offerProForAi();
           return;
         }
         setPendingPrompt(trimmed);
@@ -305,7 +316,7 @@ export default function AiCoachScreen() {
       student.name,
       student.nickname,
       isPro,
-      presentPaywall,
+      offerProForAi,
     ]
   );
 
@@ -341,9 +352,12 @@ export default function AiCoachScreen() {
       return;
     }
 
-    // Reklam acilamadiysa hatali popup gostermek yerine direkt Pro ekranina yonlendir
+    // Reklam acilamadiysa hatali popup gostermek yerine Pro teklifine gec
     setQuotaDialogOpen(false);
-    const upgraded = await presentPaywall();
+    if (Platform.OS === 'ios') {
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    const upgraded = await offerProForAi();
     if (upgraded) {
       setRemainingAi(Infinity);
       const queued = pendingPrompt;
@@ -352,14 +366,14 @@ export default function AiCoachScreen() {
         void handleSend(queued, true);
       }
     }
-  }, [adLoading, isPro, pendingPrompt, handleSend, presentPaywall]);
+  }, [adLoading, isPro, pendingPrompt, handleSend, offerProForAi]);
 
   const handleUpgradeFromQuotaModal = useCallback(async () => {
     setQuotaDialogOpen(false);
     if (Platform.OS === 'ios') {
       await new Promise((r) => setTimeout(r, 300));
     }
-    const upgraded = await presentPaywall();
+    const upgraded = await presentPaywall('ai_choice');
     if (upgraded) {
       setRemainingAi(Infinity);
       const queued = pendingPrompt;
@@ -404,7 +418,7 @@ export default function AiCoachScreen() {
                   setAdNotice(null);
                   setQuotaDialogOpen(true);
                 } else {
-                  void presentPaywall();
+                  void presentPaywall('ai_badge');
                 }
               }}
               scaleTo={0.97}

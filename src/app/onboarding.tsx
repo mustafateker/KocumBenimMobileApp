@@ -149,7 +149,8 @@ export default function Onboarding() {
       });
       setUser(updated);
       trackEvent('onboarding_completed', { grade: updated.grade ?? null });
-      router.replace('/student');
+      // Ana sayfaya bırakmak yerine sınıfa göre tek dokunuşluk ilk adım.
+      router.replace('/first-step');
     } catch (err) {
       if (isMountedRef.current) {
         setSaving(false);

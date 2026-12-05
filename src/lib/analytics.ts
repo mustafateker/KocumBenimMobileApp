@@ -12,6 +12,7 @@ type AnalyticsProperties = Record<string, string | number | boolean | null>;
 let client: PostHog | null = null;
 let initialized = false;
 let lastIdentifiedUserId: string | null = null;
+let flagsReloadedForUserId: string | null = null;
 
 function getPostHogConfig(): { apiKey: string; host: string } {
   const apiKey = (process.env.EXPO_PUBLIC_POSTHOG_API_KEY ?? '').trim();
@@ -128,6 +129,13 @@ export function identifyAnalyticsUser(user: Student, extra?: { authProvider?: st
     }
 
     ph.identify(distinctId, { $set: traits });
+
+    // Bayraklar acilista yuklenmiyor (preloadFeatureFlags: false); A/B testleri icin
+    // her acilista kullanici basina bir kez tazele.
+    if (flagsReloadedForUserId !== distinctId) {
+      flagsReloadedForUserId = distinctId;
+      ph.reloadFeatureFlagsAsync().catch(() => {});
+    }
   } catch {
     // Analitik hatalari asla uygulama akisini bozmamali.
   }
@@ -146,9 +154,56 @@ export function setAnalyticsSubscriptionStatus(userId: string, isPro: boolean): 
 export function resetAnalyticsUser(): void {
   try {
     lastIdentifiedUserId = null;
+    flagsReloadedForUserId = null;
+    paywallExposureSent = false;
     const ph = getAnalyticsClient();
     if (!ph) return;
     ph.reset();
+  } catch {
+    // Analitik hatalari asla uygulama akisini bozmamali.
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Paywall A/B testi                                                          */
+/* -------------------------------------------------------------------------- */
+
+const PAYWALL_FLAG = 'paywall-value-first';
+
+/**
+ * control: eski akis (hak bitince dogrudan magaza paywall'i).
+ * test: once baglama ozel fayda sayfasi, ilk degerden once otomatik paywall yok.
+ */
+export type PaywallVariant = 'control' | 'test';
+
+let paywallExposureSent = false;
+
+/** Bayrak yuklenmediyse ya da PostHog kapaliysa yeni akis (test) kullanilir. */
+export function getPaywallVariant(): PaywallVariant {
+  try {
+    return getAnalyticsClient()?.getFeatureFlag(PAYWALL_FLAG) === 'control' ? 'control' : 'test';
+  } catch {
+    return 'test';
+  }
+}
+
+/**
+ * Deney maruziyeti: kullanici bir paywall anina ilk geldiginde bir kez gonderilir.
+ * `sendFeatureFlagEvent` kapali oldugu icin PostHog bunu kendisi yollamaz; bayrak
+ * gercekten yuklenmediyse kullanici deneyde sayilmaz.
+ */
+export function trackPaywallExposure(source: string): void {
+  if (paywallExposureSent) return;
+  try {
+    const ph = getAnalyticsClient();
+    const value = ph?.getFeatureFlag(PAYWALL_FLAG);
+    if (!ph || (value !== 'control' && value !== 'test')) return;
+    paywallExposureSent = true;
+    ph.capture('$feature_flag_called', {
+      $feature_flag: PAYWALL_FLAG,
+      $feature_flag_response: value,
+      source,
+    });
   } catch {
     // Analitik hatalari asla uygulama akisini bozmamali.
   }

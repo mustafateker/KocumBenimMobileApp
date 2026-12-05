@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, StyleSheet, View } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 
+import { DailyStepCard, FirstStepCard } from '@/components/activation-cards';
 import { AdBanner } from '@/components/ad-banner';
 import { GhostButton, IconButton, NeonButton, PressScale } from '@/components/button';
 import { SideExamCountdown } from '@/components/side-exam-countdown';
@@ -23,6 +24,8 @@ import {
   describePlan,
 } from '@/features/focus/plan';
 import { syncStudyPlanReminders } from '@/features/study-plan/plan-reminders';
+import { computeDailyStep, isActivated } from '@/lib/activation';
+import { getPaywallVariant, trackEvent } from '@/lib/analytics';
 import { getAiCoachContext, getCurriculumProgress, getSummary, getTasks, getUpcomingLessons, requestAiCoachTask } from '@/lib/api';
 import { CacheKeys, CacheTTL, getCachedData, setCachedData } from '@/lib/cache';
 import { clockFormat, formatLessonDateTime } from '@/lib/date';
@@ -251,6 +254,35 @@ export default function Home() {
     return sum;
   }, 0);
 
+  // Aktivasyon: ilk değeri görmeyen öğrenciye tek bir net adım, görene günün tek adımı (seri).
+  const activated = isActivated(student);
+  const dailyStep = useMemo(() => computeDailyStep(student, todayPomodoroMinutes), [student, todayPomodoroMinutes]);
+  /** A/B testinin test kolunda ilk değerden önce Pro kilidi gösterilmez. */
+  const hideProTeaser = !activated && getPaywallVariant() === 'test';
+
+  const startStepFocus = useCallback(
+    (minutes: number, surface: 'home_first_step' | 'home_daily_step') => {
+      trackEvent(surface === 'home_first_step' ? 'first_step_action' : 'daily_step_action', {
+        surface: 'home',
+        action: 'focus',
+        minutes,
+      });
+      router.push({ pathname: '/focus', params: { seconds: String(minutes * 60) } });
+    },
+    [router]
+  );
+
+  const openQuestionCamera = useCallback(
+    (surface: 'home_first_step' | 'home_daily_step') => {
+      trackEvent(surface === 'home_first_step' ? 'first_step_action' : 'daily_step_action', {
+        surface: 'home',
+        action: 'question',
+      });
+      router.push('/student/questions');
+    },
+    [router]
+  );
+
   useSyncRoutineReminders(student, {
     tasks,
     pomodoroMinutesToday: todayPomodoroMinutes,
@@ -441,8 +473,23 @@ export default function Home() {
         </View>
       </View>
 
-      {/* Eksik Konu İlerleme Uyarısı */}
-      {showCurriculumPrompt && !curriculumPromptDismissed && (
+      {/* İlk adım ya da günün tek adımı */}
+      {activated ? (
+        <DailyStepCard
+          step={dailyStep}
+          onStartFocus={(minutes) => startStepFocus(minutes, 'home_daily_step')}
+          onSendQuestion={() => openQuestionCamera('home_daily_step')}
+        />
+      ) : (
+        <FirstStepCard
+          grade={student.grade}
+          onStartFocus={(minutes) => startStepFocus(minutes, 'home_first_step')}
+          onSendQuestion={() => openQuestionCamera('home_first_step')}
+        />
+      )}
+
+      {/* Eksik Konu İlerleme Uyarısı — ilk adım atılana kadar tek bir net öneri kalsın */}
+      {activated && showCurriculumPrompt && !curriculumPromptDismissed && (
         <PressScale
           onPress={() =>
             // 12. sınıfta Derslerim TYT sekmesiyle açılır; bu uyarı okul konuları içindir.
@@ -615,8 +662,8 @@ export default function Home() {
           </PressScale>
         </View>
 
-        {!isPro ? (
-          <PressScale onPress={() => void presentPaywall()} scaleTo={0.98}>
+        {hideProTeaser ? null : !isPro ? (
+          <PressScale onPress={() => void presentPaywall('home_analysis')} scaleTo={0.98}>
             <Card accent={DetailAccent} style={styles.proLockedCard}>
               <View style={styles.proLockedTop}>
                 <View style={styles.proLockBadge}>
@@ -776,29 +823,12 @@ export default function Home() {
       </PressScale>
       )}
 
-      {/* Hizli soru sor */}
-      <PressScale
-        onPress={() => {
-          if (!isPro) {
-            void presentPaywall();
-            return;
-          }
-          router.push('/student/questions');
-        }}
-      >
+      {/* Hizli soru sor — ucretsiz kullanicinin da gunluk soru hakki var; paywall yok */}
+      <PressScale onPress={() => router.push('/student/questions')}>
         <Card accent={Accent} style={styles.quickCard}>
           <IconBubble name="camera" color={DetailAccent} size={48} />
           <View style={styles.flex}>
-            <View style={styles.rowCenterGap}>
-              <Txt variant="bodyStrong">Hızlı Soru Sor</Txt>
-              {!isPro && (
-                <View style={styles.proChipMini}>
-                  <Txt variant="tiny" color={Palette.bg} style={styles.proChipText}>
-                    PRO
-                  </Txt>
-                </View>
-              )}
-            </View>
+            <Txt variant="bodyStrong">Hızlı Soru Sor</Txt>
             <Txt variant="tiny" color={Palette.textDim}>
               Sorunu çek, üstüne çiz, hocana gönder
             </Txt>
@@ -1170,11 +1200,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 2,
   },
-  rowCenterGap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Space.xs,
-  },
   proLockedCard: {
     gap: Space.md,
     borderWidth: Border.thick,
@@ -1202,12 +1227,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: pillRadius(18),
-  },
-  proChipMini: {
-    backgroundColor: Accent,
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: pillRadius(14),
   },
   proChipText: {
     fontWeight: '800',

@@ -51,7 +51,7 @@ export default function Settings() {
       Linking.openURL(manageUrl).catch(() => {});
       return;
     }
-    void presentPaywall();
+    void presentPaywall('settings');
   }, [isPro, presentPaywall]);
 
   const handleRestore = useCallback(async () => {

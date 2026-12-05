@@ -257,7 +257,7 @@ export default function Profile() {
                   </Typography.Tiny>
                 </View>
               ) : (
-                <PressScale onPress={() => void presentPaywall()} scaleTo={0.96}>
+                <PressScale onPress={() => void presentPaywall('profile_badge')} scaleTo={0.96}>
                   <View style={styles.proUpgradeBadge}>
                     <Ionicons name="diamond-outline" size={11} color={Accent} />
                     <Typography.Tiny color={Accent} weight="bold">
@@ -353,7 +353,7 @@ export default function Profile() {
 
       {/* Koçum Pro Tanıtım Kartı */}
       {!isPro ? (
-        <PressScale onPress={() => void presentPaywall()} scaleTo={0.98}>
+        <PressScale onPress={() => void presentPaywall('profile_banner')} scaleTo={0.98}>
           <Card accent={Accent} style={styles.proBannerCard}>
             <View style={styles.proBannerRow}>
               <View style={styles.proBannerIconWrap}>

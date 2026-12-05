@@ -24,13 +24,13 @@ import { RewardChoiceModal } from '@/components/reward-choice-modal';
 import { Txt } from '@/components/ui';
 import { isRewardedAdReady, preloadRewardedAd, showRewardedAd } from '@/lib/ads';
 import { trackEvent } from '@/lib/analytics';
-import { createQuestion } from '@/lib/api';
+import { createQuestion, getQuestions } from '@/lib/api';
 import { logHandledError } from '@/lib/crash-reporter';
 import { getSubjectNamesForGrade } from '@/lib/maarif-curriculum';
 import { discardPhoto, localImageUri } from '@/lib/photo-store';
 import { useSession, useStudent } from '@/lib/session';
-import { useSubscription } from '@/lib/subscription';
-import type { CanvasItem } from '@/lib/types';
+import { ProOfferHost, useSubscription } from '@/lib/subscription';
+import type { CanvasItem, Question } from '@/lib/types';
 import {
   FREE_DAILY_AD_QUESTION_LIMIT,
   canAskQuestion,
@@ -45,11 +45,43 @@ const PENS = ['#FF3B5C', '#2B7FFF', '#12C46A', '#FFB020', '#111827'];
 
 type Tool = 'pen' | 'highlight' | 'text';
 
+/** Pro: aylik hak; ad: odullu reklam izlendi; free: reklam hazir degildi, gunluk ucretsiz hak kullanildi. */
+type SendMode = 'pro' | 'ad' | 'free';
+
+const MONTHLY_LIMIT_ERROR = {
+  message: 'Aylık soru gönderme limitinizi doldurdunuz (60/60). Yeni fatura döneminde limitiniz yenilenecektir.',
+  code: 'QUESTION_QUOTA_EXCEEDED',
+};
+
+/** iOS'ta bir modal kapanirken ustune yenisi acilamaz. */
+const waitForModalDismiss = () =>
+  Platform.OS === 'ios' ? new Promise((r) => setTimeout(r, 300)) : Promise.resolve();
+
+/** Ogrencinin kendi verisinden kisa kanit: "Bu hafta 4 soru gönderdin, 3 tanesi cevaplandı". */
+function weeklyQuestionProof(list: Question[]): string | null {
+  const since = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const week = list.filter((q) => Date.parse(q.createdAt) >= since);
+  if (week.length === 0) return null;
+  const answered = week.filter((q) => q.status === 'answered').length;
+  return answered > 0
+    ? `Bu hafta ${week.length} soru gönderdin, ${answered} tanesi cevaplandı`
+    : `Bu hafta ${week.length} soru gönderdin`;
+}
+
+/** Kanit icin soru listesi; ag yavassa sayfayi bekletmeden kanitsiz acilir. */
+async function loadQuestionProof(): Promise<string | null> {
+  const timeout = new Promise<null>((r) => setTimeout(() => r(null), 1500));
+  const proof = getQuestions()
+    .then((list) => (Array.isArray(list) ? weeklyQuestionProof(list) : null))
+    .catch(() => null);
+  return Promise.race([proof, timeout]);
+}
+
 export default function Annotate() {
   const router = useRouter();
   const student = useStudent();
   const { refresh } = useSession();
-  const { isPro, presentPaywall } = useSubscription();
+  const { isPro, presentPaywall, openProOffer } = useSubscription();
   const insets = useSafeAreaInsets();
 
   const { uri = '' } = useLocalSearchParams<{ uri?: string }>();
@@ -184,11 +216,11 @@ export default function Annotate() {
   const clear = useCallback(() => setItems([]), []);
 
   const submitQuestion = useCallback(
-    async (viaFreeAd: boolean) => {
+    async (mode: SendMode) => {
       if (saving || !uri) return;
       setSaving(true);
       try {
-        await createQuestion({
+        const created = await createQuestion({
           imageUri: uri,
           strokes: { w: frame.w, h: frame.h, items },
           note: note.trim(),
@@ -196,20 +228,25 @@ export default function Annotate() {
         });
         trackEvent('question_submitted', {
           subject: selectedSubject,
-          via_free_ad: viaFreeAd,
+          via_free_ad: mode === 'ad',
+          send_mode: mode,
           has_note: note.trim().length > 0,
         });
-        if (viaFreeAd) {
-          await recordFreeAdQuestionSent().catch(() => { });
-        } else {
+        if (mode === 'pro') {
           await recordQuestionSent().catch(() => { });
+        } else {
+          // Reklam hazir olmasa da gunluk ucretsiz hak dusulur.
+          await recordFreeAdQuestionSent().catch(() => { });
         }
         await refresh();
         // Sunucuda duruyor; yerel kopyayi tutmaya gerek yok.
         discardPhoto(uri);
         // Gonderdikten sonra kamera yerine listeye dus: ogrenci sorusunun
-        // gittigini gorsun.
-        router.replace({ pathname: '/student/questions', params: { mode: 'list' } });
+        // gittigini, durumunu ve tahmini cevap suresini gorsun.
+        router.replace({
+          pathname: '/student/questions',
+          params: { mode: 'list', sent: String(created?.id ?? ''), subject: selectedSubject },
+        });
         // `saving` bilerek sifirlanmiyor ve bu satirdan sonra state'e
         // dokunulmuyor: `router.replace` bu tam ekran modali sokmeye baslarken
         // ayni karede setState yapmak Fabric'i
@@ -227,6 +264,25 @@ export default function Annotate() {
     [saving, uri, frame.w, frame.h, items, note, selectedSubject, refresh, router]
   );
 
+  /** Gunluk ucretsiz hak bitti: once baglama ozel fayda sayfasi (A/B), Pro olursa soruyu gonder. */
+  const offerProForQuota = useCallback(async () => {
+    const proof = await loadQuestionProof();
+    const upgraded = await openProOffer('question_quota', {
+      title: `Bugünkü ${FREE_DAILY_AD_QUESTION_LIMIT} ücretsiz sorunu kullandın`,
+      subtitle: `Yarın ${FREE_DAILY_AD_QUESTION_LIMIT} hakkın yenilenir. Beklemek istemezsen Pro'yla devam edebilirsin.`,
+      proof,
+      primaryBenefit: 'questions',
+      dismissLabel: 'Yarın devam ederim',
+    });
+    if (!upgraded) return;
+    const proCheck = await canAskQuestion(true);
+    if (!proCheck.allowed) {
+      setUploadError(MONTHLY_LIMIT_ERROR);
+      return;
+    }
+    await submitQuestion('pro');
+  }, [openProOffer, submitQuestion]);
+
   const send = useCallback(async () => {
     if (saving || !uri) return;
     Keyboard.dismiss();
@@ -235,21 +291,17 @@ export default function Annotate() {
       const status = await getFreeAdQuestionStatus();
       setFreeAdRemaining(status.remaining);
 
-      // Gunluk 2 reklamli soru hakki bittiyse veya reklam hazir degilse
-      // ara popup gostermeden direkt Paywall (Pro) ekranina yonlendir
-      if (!status.canSendWithAd || !isRewardedAdReady()) {
+      if (!status.canSendWithAd) {
         preloadRewardedAd(false);
-        const upgraded = await presentPaywall();
-        if (!upgraded) return;
-        const proCheck = await canAskQuestion(true);
-        if (!proCheck.allowed) {
-          setUploadError({
-            message: 'Aylık soru gönderme limitinizi doldurdunuz (60/60). Yeni fatura döneminde limitiniz yenilenecektir.',
-            code: 'QUESTION_QUOTA_EXCEEDED',
-          });
-          return;
-        }
-        await submitQuestion(false);
+        await offerProForQuota();
+        return;
+      }
+
+      // Reklam hazir degilse ogrenciyi paywall'a itmek yerine soruyu reklamsiz gonder;
+      // gunluk ucretsiz hak yine dusulur.
+      if (!isRewardedAdReady()) {
+        preloadRewardedAd(false);
+        await submitQuestion('free');
         return;
       }
 
@@ -260,15 +312,12 @@ export default function Annotate() {
 
     const check = await canAskQuestion(true);
     if (!check.allowed) {
-      setUploadError({
-        message: 'Aylık soru gönderme limitinizi doldurdunuz (60/60). Yeni fatura döneminde limitiniz yenilenecektir.',
-        code: 'QUESTION_QUOTA_EXCEEDED',
-      });
+      setUploadError(MONTHLY_LIMIT_ERROR);
       return;
     }
 
-    await submitQuestion(false);
-  }, [saving, uri, isPro, presentPaywall, submitQuestion]);
+    await submitQuestion('pro');
+  }, [saving, uri, isPro, offerProForQuota, submitQuestion]);
 
   const handleWatchAdAndSend = useCallback(async () => {
     if (adLoading || saving) return;
@@ -276,10 +325,8 @@ export default function Annotate() {
     setFreeAdRemaining(status.remaining);
     if (!status.canSendWithAd) {
       setChoiceModalOpen(false);
-      if (Platform.OS === 'ios') {
-        await new Promise((r) => setTimeout(r, 300));
-      }
-      await presentPaywall();
+      await waitForModalDismiss();
+      await offerProForQuota();
       return;
     }
 
@@ -294,7 +341,7 @@ export default function Annotate() {
 
     if (res.rewarded) {
       setChoiceModalOpen(false);
-      await submitQuestion(true);
+      await submitQuestion('ad');
       return;
     }
 
@@ -304,34 +351,25 @@ export default function Annotate() {
       return;
     }
 
-    // Reklam acilamadiysa hatali popup gostermek yerine direkt Pro ekranina yonlendir
+    // Reklam acilamadiysa ogrencinin hatasi degil: paywall yerine soruyu reklamsiz gonder.
     setChoiceModalOpen(false);
-    const upgraded = await presentPaywall();
-    if (!upgraded) return;
-    const proCheck = await canAskQuestion(true);
-    if (proCheck.allowed) {
-      await submitQuestion(false);
-    }
-  }, [adLoading, saving, presentPaywall, submitQuestion]);
+    await waitForModalDismiss();
+    await submitQuestion('free');
+  }, [adLoading, saving, offerProForQuota, submitQuestion]);
 
   const handleUpgradeAndSend = useCallback(async () => {
     if (adLoading || saving) return;
     setChoiceModalOpen(false);
-    if (Platform.OS === 'ios') {
-      await new Promise((r) => setTimeout(r, 300));
-    }
-    const upgraded = await presentPaywall();
+    await waitForModalDismiss();
+    const upgraded = await presentPaywall('question_choice');
     if (!upgraded) return;
 
     const check = await canAskQuestion(true);
     if (!check.allowed) {
-      setUploadError({
-        message: 'Aylık soru gönderme limitinizi doldurdunuz (60/60). Yeni fatura döneminde limitiniz yenilenecektir.',
-        code: 'QUESTION_QUOTA_EXCEEDED',
-      });
+      setUploadError(MONTHLY_LIMIT_ERROR);
       return;
     }
-    await submitQuestion(false);
+    await submitQuestion('pro');
   }, [adLoading, saving, presentPaywall, submitQuestion]);
 
   return (
@@ -540,6 +578,8 @@ export default function Annotate() {
         confirmLabel="Tamam"
         onConfirm={() => setUploadError(null)}
       />
+
+      <ProOfferHost />
     </View>
   );
 }
