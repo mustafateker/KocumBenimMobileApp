@@ -1,16 +1,16 @@
 -- Merging decision tree log ---
 manifest
-ADDED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest2508450064708569825.xml:2:13-83
-INJECTED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest2508450064708569825.xml:2:13-83
+ADDED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest11170544678821238326.xml:2:13-83
+INJECTED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest11170544678821238326.xml:2:13-83
 	package
-		INJECTED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest2508450064708569825.xml
+		INJECTED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest11170544678821238326.xml
 	xmlns:android
-		ADDED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest2508450064708569825.xml:2:23-81
+		ADDED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest11170544678821238326.xml:2:23-81
 uses-sdk
-INJECTED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest2508450064708569825.xml reason: use-sdk injection requested
-INJECTED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest2508450064708569825.xml
-INJECTED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest2508450064708569825.xml
+INJECTED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest11170544678821238326.xml reason: use-sdk injection requested
+INJECTED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest11170544678821238326.xml
+INJECTED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest11170544678821238326.xml
 	android:targetSdkVersion
-		INJECTED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest2508450064708569825.xml
+		INJECTED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest11170544678821238326.xml
 	android:minSdkVersion
-		INJECTED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest2508450064708569825.xml
+		INJECTED from /Users/mustafa/Desktop/cod/KocumBenimMobileApp/modules/play-update/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest11170544678821238326.xml
