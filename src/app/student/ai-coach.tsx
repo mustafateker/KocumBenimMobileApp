@@ -24,6 +24,7 @@ import { isRewardedAdReady, preloadRewardedAd, showRewardedAd } from '@/lib/ads'
 import { getAiCoachContext, sendAiCoachMessage } from '@/lib/api';
 import { markAiCoachUsed, triggerPlayReviewOnLeaveAiCoach } from '@/lib/play-review';
 import { useStudent } from '@/lib/session';
+import { isNoExamStudent } from '@/lib/student-mode';
 import { useSubscription } from '@/lib/subscription';
 import type { AiChatMessage, AiCoachContext } from '@/lib/types';
 import {
@@ -116,12 +117,13 @@ export default function AiCoachScreen() {
       setMessages((prev) => {
         if (prev.length > 0) return prev;
         const name = student.nickname ?? student.name.split(' ')[0];
-        const grade = student.grade ?? '8. Sınıf';
+        // Sınava hazırlanmayan kullanıcıya sınıf adı söylenmez.
+        const grade = isNoExamStudent(student.grade) ? null : (student.grade ?? '8. Sınıf');
         return [
           {
             id: 'init-greeting-fallback',
             role: 'raccoon',
-            text: `Merhaba ${name}. ${grade} çalışma verilerini, görevlerini ve odak süreni birlikte takip ediyoruz. Aşağıdaki hazır başlıkları seçebilir veya sorununuzu doğrudan yazabilirsin.`,
+            text: `Merhaba ${name}. ${grade ? `${grade} çalışma verilerini` : 'Çalışma verilerini'}, görevlerini ve odak süreni birlikte takip ediyoruz. Aşağıdaki hazır başlıkları seçebilir veya sorununuzu doğrudan yazabilirsin.`,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           },
         ];
@@ -386,7 +388,10 @@ export default function AiCoachScreen() {
         <View style={styles.headerPad}>
           <ScreenHeader
             title="Koçum"
-            subtitle={`${displayGrade} · Kişisel Çalışma Koçun`}
+            subtitle={
+              // Sınava hazırlanmayan kullanıcıya sınıf adı gösterilmez.
+              isNoExamStudent(student.grade) ? 'Kişisel Çalışma Koçun' : `${displayGrade} · Kişisel Çalışma Koçun`
+            }
             left={<MenuButton />}
             right={<NotificationBell />}
           />

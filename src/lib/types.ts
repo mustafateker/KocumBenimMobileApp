@@ -57,21 +57,44 @@ export type Student = {
   updatedAt: string;
 };
 
-/** "Ilk Kurulum" sihirbazinin sonunda tek seferde gonderilen hedef profili. */
+/**
+ * Kısa "Ilk Kurulum"un gönderdiği temel bilgiler. Kayıtta sorulmayan alanlar boş
+ * bırakılır; öğrenci onları uygulamada cevapladıkça `PATCH /me` ile dolar.
+ */
 export type OnboardingInput = {
   firstName: string;
   lastName: string;
   grade: string;
-  goal: string;
-  career: string;
-  targetHighSchool: string;
-  targetUniversity: string;
-  targetDepartment: string;
   dailyHours: string;
-  disciplineMeaning: string[];
-  commitmentDuration: string;
-  motivation: string[];
+  goal?: string;
+  career?: string;
+  targetHighSchool?: string;
+  targetUniversity?: string;
+  targetDepartment?: string;
+  disciplineMeaning?: string[];
+  commitmentDuration?: string;
+  motivation?: string[];
   curriculumProgress?: Record<string, string>;
+};
+
+/** Kayıttan sonra tek tek sorulan profil cevapları (`PATCH /me`). */
+export type ProfileAnswersInput = {
+  goal?: string;
+  career?: string;
+  targetHighSchool?: string;
+  targetUniversity?: string;
+  targetDepartment?: string;
+  dailyHours?: string;
+  commitmentDuration?: string;
+  disciplineMeaning?: string[];
+  motivationSources?: string[];
+};
+
+/** "Profilimi Düzenle": profil cevaplarına ek olarak İlk Kurulum'daki ad, soyad ve sınıf (`PATCH /me`). */
+export type ProfileEditInput = ProfileAnswersInput & {
+  firstName?: string;
+  lastName?: string;
+  grade?: string;
 };
 
 export type TaskCategory = 'question' | 'topic' | 'focus';
@@ -268,7 +291,8 @@ export type AiDailyRecommendation = {
   badge: string;
   title: string;
   description: string;
-  actionType: 'assign_task' | 'start_focus' | 'open_tasks' | 'open_chat';
+  /** open_study_plan yalnızca uygulamanın kendi önerisinde (Çalışma Planım'a götürür). */
+  actionType: 'assign_task' | 'start_focus' | 'open_tasks' | 'open_chat' | 'open_study_plan';
   actionLabel: string;
   subject?: string;
   topic?: string;
@@ -355,3 +379,87 @@ export type AiChatResponse = {
   geminiUsed: boolean;
 };
 
+
+// -----------------------------------------------------------------------------
+// Beraber Odak (arkadaşla aynı planı aynı anda çalışma)
+// -----------------------------------------------------------------------------
+
+/** waiting: davet açık · active: ikisi de içeride · ended: bitti/kapandı · expired: davet süresi doldu. */
+export type FocusRoomStatus = 'waiting' | 'active' | 'ended' | 'expired';
+
+/** Katılımcının o anki durumu (arkadaşının kartında gösterilir). */
+export type FocusRoomPhase = 'waiting' | 'work' | 'break' | 'paused' | 'done' | 'left';
+
+export type FocusRoomReactionKind = 'super' | 'fire' | 'keepGoing';
+
+export type FocusRoomPlan = {
+  title: string;
+  /** Her oturumun süresi (saniye), sırayla. */
+  sessionSecs: number[];
+  breakSec: number;
+  labels: string[] | null;
+  totalWorkSec: number;
+};
+
+/** Odadaki bir katılımcı. Arkadaşa yalnızca adı, seviyesi ve odak durumu gider. */
+export type FocusRoomMember = {
+  name: string;
+  level: number;
+  levelTitle: string;
+  character: string;
+  phase: FocusRoomPhase;
+  session: number;
+  /** Sunucu saatine göre şu an kalan süre (saniye). */
+  remainingSec: number;
+  /** Son 30 sn içinde haber verdi ve uygulamadan çıkmadı. */
+  online: boolean;
+  lastSeenSec: number;
+  /** Planı sonuna kadar bitirdi (sunucu süreleri doğruladı). */
+  completed: boolean;
+  /** Planı yarıda bırakıp ayrıldı. */
+  left: boolean;
+  focusMinutes: number;
+  /** Beraber bonusu verildiyse kazanılan XP (günlük sınır dolduysa 0). */
+  bonusXp: number | null;
+};
+
+export type FocusRoomReaction = {
+  id: number;
+  fromMe: boolean;
+  kind: FocusRoomReactionKind;
+  at: string;
+};
+
+export type FocusRoom = {
+  id: number;
+  /** Yalnızca davet açıkken dolu. */
+  code: string | null;
+  status: FocusRoomStatus;
+  isHost: boolean;
+  plan: FocusRoomPlan;
+  expiresAt: string | null;
+  startedAt: string | null;
+  me: FocusRoomMember | null;
+  partner: FocusRoomMember | null;
+  reactions: FocusRoomReaction[];
+  /** İkisi de bitirdi, beraber bonusu dağıtıldı. */
+  duoBonus: boolean;
+  /** Bu iki arkadaşın beraber bonusu aldığı farklı gün sayısı. */
+  togetherDays: number | null;
+  serverTime: string;
+};
+
+export type FocusRoomInvite = {
+  id: number;
+  code: string;
+  host: { name: string; level: number; levelTitle: string; character: string };
+  plan: FocusRoomPlan;
+  expiresAt: string | null;
+};
+
+export type FocusRoomPlanInput = {
+  title: string;
+  sessionSecs: number[];
+  breakSec: number;
+  labels?: string[];
+};

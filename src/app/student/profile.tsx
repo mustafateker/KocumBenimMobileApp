@@ -9,6 +9,12 @@ import { MenuButton, NotificationBell } from '@/components/header-actions';
 import { Screen, ScreenHeader } from '@/components/screen';
 import { Typography } from '@/components/typography';
 import { Card, Pill, ProgressBar } from '@/components/ui';
+import {
+  getProfileCompletion,
+  loadProfileQuestionContext,
+  PROFILE_QUESTION_LABEL,
+  type ProfileQuestionContext,
+} from '@/features/onboarding/profile-questions';
 import { getSummary } from '@/lib/api';
 import { humanDuration } from '@/lib/date';
 import { useErrorDialog } from '@/lib/error-dialog';
@@ -20,6 +26,7 @@ import {
 } from '@/lib/gamification';
 import { getExamTrack } from '@/lib/mock-exams';
 import { useSession, useStudent } from '@/lib/session';
+import { gradeDisplayLabel, isNoExamStudent } from '@/lib/student-mode';
 import { useSubscription } from '@/lib/subscription';
 import type { Student, StudentSummary } from '@/lib/types';
 import {
@@ -85,6 +92,7 @@ export default function Profile() {
   const [refreshing, setRefreshing] = useState(false);
   const [internalJourneyOpen, setInternalJourneyOpen] = useState<boolean | null>(null);
   const journeyOpen = internalJourneyOpen ?? (journey === '1');
+  const [questionCtx, setQuestionCtx] = useState<ProfileQuestionContext | null>(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -103,6 +111,21 @@ export default function Profile() {
     }, [loadData])
   );
 
+  // Kayıtta sorulmayan profil soruları: "Profilini Tamamla" kartı için.
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      loadProfileQuestionContext(student).then((ctx) => {
+        if (active) setQuestionCtx(ctx);
+      });
+      return () => {
+        active = false;
+      };
+    }, [student])
+  );
+  const profileCompletion = questionCtx ? getProfileCompletion({ ...questionCtx, student }) : null;
+  const nextProfileQuestion = profileCompletion?.pending[0] ?? null;
+
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
@@ -118,10 +141,15 @@ export default function Profile() {
   }, [refresh]);
 
   const isLgs = getExamTrack(student.grade) === 'lgs';
+  const noExam = isNoExamStudent(student.grade);
 
   // Kademeye göre hedefler: Ortaokul için Lise ve Meslek, Lise için Üniversite, Bölüm ve Meslek
   const dreams = useMemo(() => {
     return DREAM_ITEMS.filter((item) => {
+      // Sınava hazırlanmayan kullanıcıda okul hedefi yok.
+      if (noExam && item.label !== 'Hedef Mesleğim') {
+        return false;
+      }
       if (isLgs && (item.label === 'Hedef Üniversitem' || item.label === 'Hedef Bölümüm')) {
         return false;
       }
@@ -132,7 +160,7 @@ export default function Profile() {
     })
       .map((item) => ({ ...item, value: item.pick(student) }))
       .filter((item) => item.value && item.value.trim().length > 0);
-  }, [isLgs, student]);
+  }, [isLgs, noExam, student]);
 
   const discipline = student.disciplineMeaning ?? [];
   const motivation = student.motivationSources ?? [];
@@ -200,7 +228,7 @@ export default function Profile() {
 
             <View style={styles.heroPillsRow}>
               {student.grade ? (
-                <Pill label={student.grade} color={Accent} icon="school-outline" />
+                <Pill label={gradeDisplayLabel(student.grade) ?? student.grade} color={Accent} icon="school-outline" />
               ) : null}
 
               {student.streak > 0 ? (
@@ -280,7 +308,48 @@ export default function Profile() {
             />
           </View>
         </PressScale>
+
+        {/* Profilimi Düzenle: İlk Kurulum'daki ve sonradan cevaplanan bilgiler */}
+        <PressScale onPress={() => router.push('/profile-edit')} scaleTo={0.98} accessibilityLabel="Profilimi Düzenle">
+          <View style={styles.editProfileBtn}>
+            <Ionicons name="create-outline" size={17} color={Accent} />
+            <Typography.SmallStrong color={Accent}>Profilimi Düzenle</Typography.SmallStrong>
+          </View>
+        </PressScale>
       </Card>
+
+      {/* Profilini Tamamla: kayıtta sorulmayan sorular buradan da cevaplanır */}
+      {profileCompletion && nextProfileQuestion ? (
+        <PressScale
+          onPress={() =>
+            router.push({ pathname: '/profile-question', params: { step: nextProfileQuestion, mode: 'chain' } })
+          }
+          scaleTo={0.98}
+        >
+          <Card style={styles.reportsBanner}>
+            <View style={styles.reportsIconBox}>
+              <Ionicons name="person-add" size={20} color={DetailAccent} />
+            </View>
+            <View style={styles.reportsInfo}>
+              <Typography.BodyStrong color={Palette.text}>Profilini Tamamla</Typography.BodyStrong>
+              <Typography.Tiny color={Palette.textDim}>
+                {`%${Math.round((profileCompletion.done / Math.max(1, profileCompletion.total)) * 100)} tamam · Sıradaki: ${PROFILE_QUESTION_LABEL[nextProfileQuestion]}`}
+              </Typography.Tiny>
+              <View style={styles.profileCompletionBar}>
+                <ProgressBar
+                  progress={profileCompletion.done / Math.max(1, profileCompletion.total)}
+                  height={6}
+                  color={DetailAccent}
+                  track={Palette.surfaceHi}
+                />
+              </View>
+            </View>
+            <View style={styles.reportsArrowCircle}>
+              <Ionicons name="chevron-forward" size={16} color={DetailAccent} />
+            </View>
+          </Card>
+        </PressScale>
+      ) : null}
 
       {/* Koçum Pro Tanıtım Kartı */}
       {!isPro ? (
@@ -737,6 +806,17 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: Space.xs,
   },
+  editProfileBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Space.xs,
+    height: 44,
+    borderRadius: Radius.pill,
+    backgroundColor: Palette.surfaceHi,
+    borderWidth: Border.thin,
+    borderColor: Palette.border,
+  },
   streakBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -856,6 +936,9 @@ const styles = StyleSheet.create({
   reportsInfo: {
     flex: 1,
     gap: 2,
+  },
+  profileCompletionBar: {
+    marginTop: 6,
   },
   reportsArrowCircle: {
     width: 28,

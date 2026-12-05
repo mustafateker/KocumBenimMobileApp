@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -8,36 +7,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Txt } from '@/components/ui';
 import { completeOnboarding } from '@/lib/api';
 import { trackEvent } from '@/lib/analytics';
+import { DAILY_HOURS, INITIAL_STEPS, STEP_META, type StepKey } from '@/features/onboarding/data';
 import {
-  ALL_STEPS,
-  CAREERS,
-  COMMITMENT_DURATIONS,
-  DAILY_HOURS,
-  DEPARTMENTS,
-  DISCIPLINE_MEANINGS,
-  GOALS,
-  HIGH_SCHOOLS,
-  LISE_GRADES,
-  LISE_ONCESI_GRADES,
-  MOTIVATIONS,
-  STEP_META,
-  UNIVERSITIES,
-  type StepKey,
-} from '@/features/onboarding/data';
-import {
-  CheckList,
   GradeGridPicker,
-  GridCheckList,
   GridOptionList,
   OnboardingCardShadow,
   OnboardingInput,
   OnboardingPrimaryButton,
-  SearchPicker,
   StepHeader,
   StepProgress,
 } from '@/features/onboarding/parts';
-import { CurriculumTopicPicker } from '@/features/onboarding/curriculum-picker';
-import { getCurriculumSubjectsForGrade, type CurriculumProgressMap } from '@/lib/maarif-curriculum';
 import { useErrorDialog } from '@/lib/error-dialog';
 import { useSession, useStudent } from '@/lib/session';
 import {
@@ -45,36 +24,19 @@ import {
   Space,
 } from '@/theme/tokens';
 
+/** Kayıtta yalnızca uygulamanın çalışması için gerekenler sorulur; gerisi profile-questions.ts. */
 type FormState = {
   firstName: string;
   lastName: string;
   grade: string;
-  curriculumProgress: CurriculumProgressMap;
-  goal: string;
-  career: string;
-  highSchool: string;
-  university: string;
-  department: string;
   dailyHours: string;
-  disciplineMeaning: string[];
-  commitmentDuration: string;
-  motivation: string[];
 };
 
 const EMPTY_FORM: FormState = {
   firstName: '',
   lastName: '',
   grade: '',
-  curriculumProgress: {},
-  goal: '',
-  career: '',
-  highSchool: '',
-  university: '',
-  department: '',
   dailyHours: '',
-  disciplineMeaning: [],
-  commitmentDuration: '',
-  motivation: [],
 };
 
 /**
@@ -120,35 +82,17 @@ function isStepValid(targetStep: StepKey, form: FormState): boolean {
       return form.firstName.trim().length > 0 && form.lastName.trim().length > 0;
     case 'grade':
       return form.grade !== '';
-    case 'currentTopics':
-      return true;
-    case 'goal':
-      return form.goal.trim().length > 0;
-    case 'career':
-      return form.career.trim().length > 0;
-    case 'highSchool':
-      return form.highSchool.trim().length > 0;
-    case 'university':
-      return form.university.trim().length > 0;
-    case 'department':
-      return form.department.trim().length > 0;
     case 'dailyHours':
       return form.dailyHours !== '';
-    case 'disciplineMeaning':
-      return form.disciplineMeaning.length > 0;
-    case 'commitmentDuration':
-      return form.commitmentDuration !== '';
-    case 'motivation':
-      return form.motivation.length > 0;
-    case 'summary':
+    default:
       return true;
   }
 }
 
 /**
- * "Ilk Kurulum" sihirbazi — kayittan hemen sonra ogrenciyi taniyip hedeflerini
- * kaydeder. Tek ekran, adimlar arasinda index ile gezinir; lise hedefi 1-8,
- * universite ve bolum hedefleri ise 9-12. sinif icin gosterilir.
+ * "Ilk Kurulum" sihirbazi — kayittan hemen sonra yalnizca ad, sinif ve gunluk
+ * sureyi sorar; ogrenci uygulamayi bekletmeden gorur. Hedef, meslek, konu durumu
+ * gibi sorular uygulama acildikca tek tek gelir (bkz. profile-question.tsx).
  */
 export default function Onboarding() {
   const student = useStudent();
@@ -169,32 +113,13 @@ export default function Onboarding() {
     };
   }, []);
 
-  const isLiseOncesi = LISE_ONCESI_GRADES.has(form.grade);
-  const isLise = LISE_GRADES.has(form.grade);
-
-  const steps = useMemo(
-    () =>
-      ALL_STEPS.filter((key) => {
-        if (key === 'highSchool') return isLiseOncesi;
-        if (key === 'university' || key === 'department') return isLise;
-        return true;
-      }),
-    [isLiseOncesi, isLise]
-  );
-
+  const steps = INITIAL_STEPS;
   const step = steps[Math.min(index, steps.length - 1)];
+  const isLastStep = index >= steps.length - 1;
   const meta = (step && STEP_META[step]) || STEP_META.welcome;
 
   const set = useCallback(<K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
-  }, []);
-
-  const toggleMulti = useCallback((key: 'disciplineMeaning' | 'motivation', value: string) => {
-    setForm((f) => {
-      const list = f[key];
-      const next = list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
-      return { ...f, [key]: next };
-    });
   }, []);
 
   const valid = useMemo(() => isStepValid(step, form), [step, form]);
@@ -202,7 +127,7 @@ export default function Onboarding() {
   const finish = useCallback(async () => {
     if (saving) return;
 
-    const missingIdx = steps.findIndex((s) => s !== 'summary' && !isStepValid(s, form));
+    const missingIdx = steps.findIndex((s) => !isStepValid(s, form));
     if (missingIdx !== -1) {
       setIndex(missingIdx);
       return;
@@ -210,33 +135,17 @@ export default function Onboarding() {
 
     setSaving(true);
     try {
-      const subjects = getCurriculumSubjectsForGrade(form.grade);
-      const finalProgress: CurriculumProgressMap = {};
-      for (const s of subjects) {
-        const chosen = form.curriculumProgress[s.name];
-        if (chosen && chosen.trim()) {
-          finalProgress[s.name] = chosen.trim();
-        }
-      }
-
       const fallbackPrefill = prefillName(student);
       const safeFirstName = (form.firstName.trim() || fallbackPrefill.firstName || student.name || 'Öğrenci').slice(0, 60);
       const safeLastName = (form.lastName.trim() || fallbackPrefill.lastName || student.surname || '-').slice(0, 60);
 
+      // Hedef, meslek, disiplin vb. burada gönderilmez; sunucuda boş kalır ve
+      // öğrenci uygulamada cevapladıkça PATCH /me ile dolar.
       const updated = await completeOnboarding({
         firstName: safeFirstName,
         lastName: safeLastName,
         grade: (form.grade || '8. Sınıf').slice(0, 40),
-        goal: (form.goal.trim() || GOALS[0]).slice(0, 200),
-        career: (form.career.trim() || CAREERS[0]).slice(0, 200),
-        targetHighSchool: isLiseOncesi ? form.highSchool.trim().slice(0, 200) : '',
-        targetUniversity: isLise ? form.university.trim().slice(0, 200) : '',
-        targetDepartment: isLise ? form.department.trim().slice(0, 200) : '',
-        dailyHours: (form.dailyHours || DAILY_HOURS[1]).slice(0, 40),
-        disciplineMeaning: form.disciplineMeaning.slice(0, 20),
-        commitmentDuration: (form.commitmentDuration || COMMITMENT_DURATIONS[4]).slice(0, 100),
-        motivation: form.motivation.slice(0, 20),
-        curriculumProgress: finalProgress,
+        dailyHours: (form.dailyHours || DAILY_HOURS[0]).slice(0, 40),
       });
       setUser(updated);
       trackEvent('onboarding_completed', { grade: updated.grade ?? null });
@@ -247,14 +156,14 @@ export default function Onboarding() {
       }
       showError(err, { title: 'Bilgilerin kaydedilemedi', code: 'ONBOARDING_SAVE' });
     }
-  }, [saving, steps, form, student, isLiseOncesi, isLise, setUser, router, showError]);
+  }, [saving, steps, form, student, setUser, router, showError]);
 
   const next = useCallback(() => {
     const now = Date.now();
     if (now - lastNavAtRef.current < 280) return;
     if (!valid) return;
     lastNavAtRef.current = now;
-    if (step === 'summary') {
+    if (isLastStep) {
       finish();
       return;
     }
@@ -263,7 +172,7 @@ export default function Onboarding() {
       if (!isStepValid(currentKey, form)) return i;
       return Math.min(steps.length - 1, i + 1);
     });
-  }, [valid, step, finish, steps, form]);
+  }, [valid, isLastStep, finish, steps, form]);
 
   const back = useCallback(() => {
     const now = Date.now();
@@ -306,8 +215,8 @@ export default function Onboarding() {
           {step === 'welcome' ? (
             <View style={styles.welcomeCard}>
               <Txt variant="body" color={OnboardingPalette.textDim} center>
-                Sınıfını, hedeflerini ve çalışma tarzını öğrenip sana özel bir yolculuk
-                hazırlayacağız. Hazırsan başlayalım!
+                Önce 3 kısa soru, sonra hemen başlıyoruz! Hedeflerini ve konularını
+                uygulamayı kullandıkça adım adım soracağız.
               </Txt>
             </View>
           ) : null}
@@ -332,93 +241,7 @@ export default function Onboarding() {
           ) : null}
 
           {step === 'grade' ? (
-            <GradeGridPicker
-              value={form.grade}
-              onSelect={(v) => {
-                const subjects = getCurriculumSubjectsForGrade(v);
-                const validNames = new Set(subjects.map((s) => s.name));
-                const retained: CurriculumProgressMap = {};
-                for (const [sName, top] of Object.entries(form.curriculumProgress)) {
-                  if (validNames.has(sName) && top) {
-                    retained[sName] = top;
-                  }
-                }
-                setForm((f) => ({ ...f, grade: v, curriculumProgress: retained }));
-              }}
-            />
-          ) : null}
-
-          {step === 'currentTopics' ? (
-            <CurriculumTopicPicker
-              grade={form.grade || '8. Sınıf'}
-              value={form.curriculumProgress}
-              onChange={(v) => set('curriculumProgress', v)}
-              color={meta.color}
-            />
-          ) : null}
-
-          {step === 'goal' ? (
-            <SearchPicker
-              value={form.goal}
-              onChangeText={(v) => set('goal', v)}
-              placeholder="Hedefini ara ya da yaz…"
-              popularLabel="Örnek hedefler"
-              options={GOALS}
-              color={meta.color}
-            />
-          ) : null}
-
-          {step === 'career' ? (
-            <SearchPicker
-              value={form.career}
-              onChangeText={(v) => set('career', v)}
-              placeholder="Meslek ara…"
-              popularLabel="Popüler meslekler"
-              options={CAREERS}
-              color={meta.color}
-            />
-          ) : null}
-
-          {step === 'highSchool' ? (
-            <SearchPicker
-              value={form.highSchool}
-              onChangeText={(v) => set('highSchool', v)}
-              placeholder="Lise ara…"
-              popularLabel="Seçkin liseler"
-              options={HIGH_SCHOOLS}
-              color={meta.color}
-            />
-          ) : null}
-
-          {step === 'university' ? (
-            <SearchPicker
-              value={form.university}
-              onChangeText={(v) => set('university', v)}
-              placeholder="Üniversite ara…"
-              popularLabel="Popüler üniversiteler"
-              options={UNIVERSITIES}
-              color={meta.color}
-            />
-          ) : null}
-
-          {step === 'department' ? (
-            <SearchPicker
-              value={form.department}
-              onChangeText={(v) => set('department', v)}
-              placeholder="Bölüm ara…"
-              popularLabel="Popüler bölümler"
-              options={DEPARTMENTS}
-              color={meta.color}
-            />
-          ) : null}
-
-          {step === 'disciplineMeaning' ? (
-            <CheckList
-              options={DISCIPLINE_MEANINGS}
-              values={form.disciplineMeaning}
-              onToggle={(v) => toggleMulti('disciplineMeaning', v)}
-              color={meta.color}
-            />
+            <GradeGridPicker value={form.grade} onSelect={(v) => set('grade', v)} />
           ) : null}
 
           {step === 'dailyHours' ? (
@@ -428,41 +251,6 @@ export default function Onboarding() {
               onSelect={(v) => set('dailyHours', v)}
             />
           ) : null}
-
-          {step === 'commitmentDuration' ? (
-            <GridOptionList
-              options={COMMITMENT_DURATIONS}
-              value={form.commitmentDuration}
-              onSelect={(v) => set('commitmentDuration', v)}
-            />
-          ) : null}
-
-          {step === 'motivation' ? (
-            <GridCheckList
-              options={MOTIVATIONS}
-              values={form.motivation}
-              onToggle={(v) => toggleMulti('motivation', v)}
-            />
-          ) : null}
-
-          {step === 'summary' ? (
-            <View style={styles.summaryCard}>
-              <SummaryRow icon="school" label="Sınıf" value={form.grade} />
-              <SummaryRow icon="trophy" label="Hedefin" value={form.goal} />
-              <SummaryRow icon="briefcase" label="Meslek Hayali" value={form.career} />
-              <SummaryRow icon="time" label="Günlük Çalışma" value={form.dailyHours} />
-              <SummaryRow
-                icon="shield-checkmark"
-                label="Disiplin"
-                value={form.disciplineMeaning.join(', ')}
-              />
-              <SummaryRow
-                icon="calendar"
-                label="Devam Süresi"
-                value={form.commitmentDuration}
-              />
-            </View>
-          ) : null}
         </View>
       </KeyboardAwareScrollView>
 
@@ -471,39 +259,13 @@ export default function Onboarding() {
           label={
             saving
               ? 'Kaydediliyor…'
-              : step === 'summary'
+              : isLastStep
                 ? 'Yolculuğa Başla →'
                 : 'Devam Et →'
           }
           disabled={!valid || saving}
           onPress={next}
         />
-      </View>
-    </View>
-  );
-}
-
-function SummaryRow({
-  icon,
-  label,
-  value,
-}: {
-  icon: React.ComponentProps<typeof Ionicons>['name'];
-  label: string;
-  value: string;
-}) {
-  return (
-    <View style={styles.summaryRow}>
-      <View style={styles.summaryIconCircle}>
-        <Ionicons name={icon} size={20} color={OnboardingPalette.accent} />
-      </View>
-      <View style={styles.flex}>
-        <Txt variant="tiny" color={OnboardingPalette.textFaint}>
-          {label.toUpperCase()}
-        </Txt>
-        <Txt variant="bodyStrong" color={OnboardingPalette.text} numberOfLines={2}>
-          {value || '—'}
-        </Txt>
       </View>
     </View>
   );
@@ -545,27 +307,5 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: OnboardingPalette.border,
     backgroundColor: OnboardingPalette.bg,
-  },
-  summaryCard: {
-    gap: 10,
-  },
-  summaryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Space.md,
-    padding: Space.md,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: OnboardingPalette.border,
-    backgroundColor: OnboardingPalette.surface,
-    ...OnboardingCardShadow,
-  },
-  summaryIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: OnboardingPalette.accentSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });

@@ -221,7 +221,8 @@ export function EmptyState({
 export function SectionLabel({ children, color = Palette.textFaint }: { children: string; color?: string }) {
   return (
     <Txt variant="tiny" color={color} style={styles.sectionLabel}>
-      {children.toUpperCase()}
+      {/* Türkçe büyük harf: "öneriler" → "ÖNERİLER" (toUpperCase "ÖNERILER" yazar). */}
+      {children.toLocaleUpperCase('tr-TR')}
     </Txt>
   );
 }

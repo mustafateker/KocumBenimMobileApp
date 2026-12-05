@@ -144,7 +144,7 @@ export function SingleSubjectTopicPicker({
           {filteredUnits.map((unit) => (
             <View key={unit.name} style={styles.unitBlock}>
               <Txt variant="tiny" color={OnboardingPalette.textDim} style={styles.unitTitle}>
-                {unit.name.toUpperCase()}
+                {unit.name.toLocaleUpperCase('tr-TR')}
               </Txt>
 
               <View style={styles.unitTopics}>

@@ -13,7 +13,7 @@ const ROUTINE_CURRICULUM_ID = 'routine_curriculum_weekly';
 let lastSyncFingerprint = '';
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 
-function canScheduleLocalNotifications(): boolean {
+export function canScheduleLocalNotifications(): boolean {
   if (isRunningInExpoGo()) return false;
   return (
     requireOptionalNativeModule('ExpoPushTokenManager') != null ||

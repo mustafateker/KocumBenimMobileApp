@@ -10,6 +10,7 @@ export type StepKey =
   | 'name'
   | 'grade'
   | 'currentTopics'
+  | 'yksTopics'
   | 'goal'
   | 'career'
   | 'highSchool'
@@ -18,25 +19,29 @@ export type StepKey =
   | 'dailyHours'
   | 'disciplineMeaning'
   | 'commitmentDuration'
-  | 'motivation'
-  | 'summary';
+  | 'motivation';
 
-/** Sihirbazin sabit sirasi. Bazi adimlar sinifa gore atlanir, bkz onboarding.tsx. */
-export const ALL_STEPS: StepKey[] = [
-  'welcome',
-  'name',
-  'grade',
+/**
+ * Kayıtta sorulan kısa sihirbaz: yalnızca uygulamanın çalışması için gerekenler
+ * (ad, sınıf, günlük süre). Geri kalanı uygulama açıldıkça tek tek sorulur.
+ */
+export const INITIAL_STEPS: StepKey[] = ['welcome', 'name', 'grade', 'dailyHours'];
+
+/** Kayıttan sonra sorulan profil soruları (bkz. profile-questions.ts). */
+export type ProfileQuestionKey = Exclude<StepKey, 'welcome' | 'name' | 'grade' | 'dailyHours'>;
+
+/** Profil sorularının soruluş sırası; sınıfa uymayanlar atlanır. */
+export const PROFILE_QUESTION_STEPS: ProfileQuestionKey[] = [
+  'yksTopics',
   'currentTopics',
   'goal',
-  'career',
   'highSchool',
   'university',
   'department',
-  'dailyHours',
+  'career',
   'disciplineMeaning',
-  'commitmentDuration',
   'motivation',
-  'summary',
+  'commitmentDuration',
 ];
 
 export const STEP_META: Record<
@@ -49,7 +54,7 @@ export const STEP_META: Record<
     subtitle: string;
     /** Maskotun o adimdaki ifadesi. */
     mood: MascotMood;
-    /** Buyuk maskotlu karsilama duzeni — yalnizca acilis ve kapanis adimlarinda. */
+    /** Buyuk maskotlu karsilama duzeni — yalnizca acilis adimlarinda. */
     hero?: boolean;
   }
 > = {
@@ -73,7 +78,7 @@ export const STEP_META: Record<
     icon: 'school',
     color: OnboardingPalette.accent,
     title: 'Hangi sınıftasın?',
-    subtitle: 'Sana uygun bir program oluşturabilmemiz için.',
+    subtitle: 'Sana uygun programı kuralım. Mezunsan ya da bir sınava hazırlanmıyorsan aşağıdan seç.',
     mood: 'happy',
   },
   currentTopics: {
@@ -81,6 +86,13 @@ export const STEP_META: Record<
     color: OnboardingPalette.accent,
     title: 'Şu an okulda hangi konudasın?',
     subtitle: 'Türkiye Yüzyılı Maarif Modeli derslerinde geldiğin son konuyu seç; işlenmeyen konulardan ödev atamayalım.',
+    mood: 'think',
+  },
+  yksTopics: {
+    icon: 'ribbon',
+    color: OnboardingPalette.accent,
+    title: 'TYT ve AYT’de hangi konuları bitirdin?',
+    subtitle: 'Bitirdiğin konulara dokun, yeşil tik alsın. İstersen boş geçip sonra Derslerim’den işaretleyebilirsin.',
     mood: 'think',
   },
   goal: {
@@ -146,14 +158,6 @@ export const STEP_META: Record<
     subtitle: 'Seni motive eden şeyleri seçebilirsin.',
     mood: 'cheer',
   },
-  summary: {
-    icon: 'checkmark-circle',
-    color: OnboardingPalette.accent,
-    title: 'Hazırsın!',
-    subtitle: 'Hedeflerine ulaşmak için harika bir yolculuğa çıkıyoruz.',
-    mood: 'cheer',
-    hero: true,
-  },
 };
 
 /**
@@ -181,12 +185,16 @@ export const GRADES = [
   '10. Sınıf',
   '11. Sınıf',
   '12. Sınıf',
+  'Mezun',
 ];
+
+/** Liseyi bitirip YKS'ye hazırlanan öğrencinin sınıf değeri; sunucuya da bu metin gider. */
+export const MEZUN_GRADE = 'Mezun';
 
 /** Lise hedefi, henüz liseye başlamamış 1-8. sınıf öğrencilerine sorulur. */
 export const LISE_ONCESI_GRADES = new Set(GRADES.slice(0, 8));
 
-/** Üniversite ve bölüm hedefleri yalnızca lise öğrencilerine sorulur. */
+/** Üniversite ve bölüm hedefleri lise öğrencilerine ve mezunlara sorulur. */
 export const LISE_GRADES = new Set(GRADES.slice(8));
 
 export const GOALS = [
@@ -372,16 +380,11 @@ export const DEPARTMENTS = [
   'Mimari Restorasyon',
 ];
 
-export const DAILY_HOURS = [
-  '30 dakika',
-  '1 saat',
-  '1,5 saat',
-  '2 saat',
-  '3 saat',
-  '4 saat',
-  '5 saat',
-  '6 saat',
-];
+/**
+ * Günlük çalışma süresi aralıkları. Günlük hedef aralığın alt sınırından okunur
+ * ("1-2 saat" → 60 dk). Eski hesaplardaki "2 saat", "30 dakika" gibi değerler de geçerli kalır.
+ */
+export const DAILY_HOURS = ['1-2 saat', '2-4 saat', '4-6 saat', '6-10 saat', '10-14 saat', '14-16 saat'];
 
 export const DISCIPLINE_MEANINGS = [
   'Her gün küçük adımlar atmak',

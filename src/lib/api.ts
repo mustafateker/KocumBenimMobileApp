@@ -22,9 +22,15 @@ import type {
   AiCoachContext,
   AppNotification,
   CanvasData,
+  FocusRoom,
+  FocusRoomInvite,
+  FocusRoomPhase,
+  FocusRoomPlanInput,
+  FocusRoomReactionKind,
   OnboardingInput,
   Preferences,
   PrivateLesson,
+  ProfileEditInput,
   Question,
   Student,
   StudentStats,
@@ -90,7 +96,7 @@ export async function patchMe(input: {
   nickname?: string;
   parentEmail?: string | null;
   curriculumProgress?: CurriculumProgressMap;
-}) {
+} & ProfileEditInput) {
   if (input.curriculumProgress) {
     await saveLocalCurriculumProgress(input.curriculumProgress);
   }
@@ -189,13 +195,64 @@ export function logFocusSession(input: {
   actualSec: number;
   startedAt: string;
   taskId?: number;
+  /** Çalışma Planım kalemi (cihazdaki kimlik); aynı planın oturumları sunucuda birlikte sayılır. */
+  planItemId?: string;
+  /** Planın son oturumu süresi dolana kadar tamamlandı: sunucu küçük bir plan bonusu verir. */
+  planCompleted?: boolean;
+  /** Beraber Odak odası: süre odadaki katılımcıya da yazılır. */
+  roomId?: number;
+  /** Odadaki planın son oturumu süresi dolana kadar sürdü (beraber bonusu için). */
+  roomCompleted?: boolean;
 }) {
   return api.post<{
     minutes: number;
     xp: number;
     streak: number;
     completedTaskId?: number | null;
+    /** Plan tamamlandıysa verilen bonus XP (eski sunucuda gelmez). */
+    planXp?: number;
+    /** Beraber bonusu: arkadaşı da bitirdiyse şimdi verilen XP; değilse 0 (sonra verilir). */
+    duoXp?: number;
   }>('/focus-sessions', input);
+}
+
+// -----------------------------------------------------------------------------
+// Beraber Odak
+// -----------------------------------------------------------------------------
+
+/** Davet açar: 6 haneli kod, 10 dakika geçerli. Açık başka bir davet varsa kapanır. */
+export function createFocusRoom(plan: FocusRoomPlanInput) {
+  return api.post<FocusRoom>('/focus-rooms', plan);
+}
+
+/** Koda katılmadan önce: davet edenin adı, seviyesi ve plan. */
+export function previewFocusRoom(code: string) {
+  return api.get<FocusRoomInvite>(`/focus-rooms/invite/${encodeURIComponent(code)}`);
+}
+
+export function joinFocusRoom(code: string) {
+  return api.post<FocusRoom>('/focus-rooms/join', { code });
+}
+
+export function getFocusRoom(roomId: number) {
+  return api.get<FocusRoom>(`/focus-rooms/${roomId}`);
+}
+
+/** Bu katılımcının o anki durumu; cevapta arkadaşının durumu gelir. */
+export function sendFocusRoomHeartbeat(
+  roomId: number,
+  state: { phase: Exclude<FocusRoomPhase, 'left'>; session: number; remainingSec: number; away?: boolean }
+) {
+  return api.post<FocusRoom>(`/focus-rooms/${roomId}/heartbeat`, state);
+}
+
+export function sendFocusRoomReaction(roomId: number, kind: FocusRoomReactionKind) {
+  return api.post<FocusRoom>(`/focus-rooms/${roomId}/reactions`, { kind });
+}
+
+/** Davet bekliyorsa kapatır; oda başladıysa planı yarıda bırakıp ayrılır. */
+export function leaveFocusRoom(roomId: number) {
+  return api.post<FocusRoom>(`/focus-rooms/${roomId}/leave`);
 }
 
 export type TaskRange = 'day' | 'week' | 'month';

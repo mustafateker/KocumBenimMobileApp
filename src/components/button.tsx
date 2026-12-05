@@ -22,6 +22,8 @@ type PressScaleProps = {
   scaleTo?: number;
   hapticStyle?: Haptics.ImpactFeedbackStyle;
   hitSlop?: PressableProps['hitSlop'];
+  /** Ekran okuyucu icin; verilirse oge "dugme" olarak da okunur. */
+  accessibilityLabel?: string;
 };
 
 /** Basinca yayli kuculen dokunma alani. Kart, sekme gibi buton-disi ogelerin temeli. */
@@ -33,6 +35,7 @@ export function PressScale({
   scaleTo = 0.96,
   hapticStyle,
   hitSlop,
+  accessibilityLabel,
 }: PressScaleProps) {
   const scale = useSharedValue(1);
   const animatedStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
@@ -41,6 +44,8 @@ export function PressScale({
     <AnimatedPressable
       disabled={disabled}
       hitSlop={hitSlop}
+      accessibilityLabel={accessibilityLabel}
+      accessibilityRole={accessibilityLabel ? 'button' : undefined}
       onPressIn={() => {
         // Reanimated paylasilan degerleri mutasyon icin tasarlandi; React
         // Compiler'in degismezlik kurali bu kullanimi tanimiyor.
