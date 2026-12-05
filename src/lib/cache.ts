@@ -117,6 +117,9 @@ const EXTRA_SESSION_KEYS = [
   'kocumbenim.ai.assignedTasks.v1',
   'kocumbenim.maarif.curriculumProgress.v1',
   'kocumbenim.maarif.extraCompletedTopics.v1',
+  'kocumbenim.yks.topicProgress.v1',
+  'kocumbenim.studyPlan.v1',
+  'kocumbenim.profileQuestions.v1',
 ];
 
 /**

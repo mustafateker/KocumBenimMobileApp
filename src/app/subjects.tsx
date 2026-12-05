@@ -1,12 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { Redirect, useFocusEffect, useRouter } from 'expo-router';
+import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import { InteractionManager, Platform, ScrollView, StyleSheet, View } from 'react-native';
 
 import { GhostButton, NeonButton, PressScale } from '@/components/button';
 import { Screen, ScreenHeader } from '@/components/screen';
-import { Card, ProgressBar, SectionLabel, TextField, Txt } from '@/components/ui';
+import { Card, ProgressBar, SectionLabel, Segmented, TextField, Txt } from '@/components/ui';
+import { useYksProgress } from '@/features/yks/use-yks-progress';
+import { YksTopicTracker } from '@/features/yks/yks-topic-tracker';
 import {
   getCurriculumProgress,
   getStats,
@@ -32,6 +34,7 @@ import {
 } from '@/lib/maarif-curriculum';
 import { useSession } from '@/lib/session';
 import type { Student } from '@/lib/types';
+import { isMezunStudent, isYksStudent } from '@/lib/yks-curriculum';
 import {
   Accent,
   Border,
@@ -55,6 +58,17 @@ type TopicSolvedStats = {
 };
 
 type FilterMode = 'all' | 'completed' | 'weak';
+
+/** 12. sınıf öğrencide Derslerim üç sekmeye ayrılır; mezunda okul sekmesi yoktur. */
+type ViewMode = 'tyt' | 'ayt' | 'school';
+
+const YKS_MODE_OPTIONS: { key: ViewMode; label: string }[] = [
+  { key: 'tyt', label: 'TYT' },
+  { key: 'ayt', label: 'AYT' },
+  { key: 'school', label: 'Okul Dersleri' },
+];
+
+const MEZUN_MODE_OPTIONS = YKS_MODE_OPTIONS.filter((o) => o.key !== 'school');
 
 export default function SubjectsScreen() {
   const { user, loading } = useSession();
@@ -81,6 +95,18 @@ function SubjectsScreenContent({ student }: { student: Student }) {
 
   const gradeLabel = student.grade ?? '8. Sınıf';
   const subjects = useMemo(() => getCurriculumSubjectsForGrade(gradeLabel), [gradeLabel]);
+
+  const { tab } = useLocalSearchParams<{ tab?: string }>();
+  const isYks = isYksStudent(student.grade);
+  const isMezun = isMezunStudent(student.grade);
+  const modeOptions = isMezun ? MEZUN_MODE_OPTIONS : YKS_MODE_OPTIONS;
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    if (!isYks) return 'school';
+    if (tab === 'ayt' || (tab === 'school' && !isMezun)) return tab;
+    return 'tyt';
+  });
+  const showSchool = !isYks || (!isMezun && viewMode === 'school');
+  const yks = useYksProgress(student);
 
   const [selectedSubjectName, setSelectedSubjectName] = useState<string>(() => subjects[0]?.name ?? 'Matematik');
   const [progressMap, setProgressMap] = useState<CurriculumProgressMap>({});
@@ -366,13 +392,42 @@ function SubjectsScreenContent({ student }: { student: Student }) {
       .filter((u) => u.topics.length > 0);
   }, [activeSummary, searchQuery, filterMode, isTopicCompleted, topicIndexMap, topicStatsMap]);
 
+  const goBack = () => (router.canGoBack() ? router.back() : router.replace('/student'));
+
+  if (!showSchool) {
+    return (
+      <Screen tint={Accent}>
+        <ScreenHeader
+          title="Derslerim"
+          subtitle={`${gradeLabel} · YKS ${viewMode === 'ayt' ? 'AYT' : 'TYT'} Konuları`}
+          onBack={goBack}
+        />
+        <Segmented options={modeOptions} value={viewMode} onChange={setViewMode} color={Accent} />
+        <YksTopicTracker
+          key={viewMode}
+          exam={viewMode === 'ayt' ? 'ayt' : 'tyt'}
+          progress={yks.progress}
+          alan={yks.alan}
+          alanChosen={yks.alanChosen}
+          onToggleTopic={yks.toggleTopic}
+          onSetTopics={yks.setTopics}
+          onChangeAlan={yks.setAlan}
+        />
+      </Screen>
+    );
+  }
+
   return (
     <Screen tint={Accent}>
       <ScreenHeader
         title="Derslerim"
         subtitle={`${gradeLabel} · Türkiye Yüzyılı Maarif Modeli`}
-        onBack={() => (router.canGoBack() ? router.back() : router.replace('/student'))}
+        onBack={goBack}
       />
+
+      {isYks ? (
+        <Segmented options={modeOptions} value={viewMode} onChange={setViewMode} color={Accent} />
+      ) : null}
 
       {/* 1. Üst Özet ve Okulda Geldiğim Konuları Seç Kartı */}
       <Card style={styles.summaryCard}>

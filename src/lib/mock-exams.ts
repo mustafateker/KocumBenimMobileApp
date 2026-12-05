@@ -3,6 +3,7 @@ import { fetch as expoFetch } from 'expo/fetch';
 
 import { localTodayStr } from './ai-coach-engine';
 import { parseGradeNumber } from './maarif-curriculum';
+import { isNoExamStudent } from './student-mode';
 import type { Student } from './types';
 import { consumeAiQuota } from './usage-limits';
 
@@ -75,7 +76,8 @@ export function getExamTrack(gradeRaw?: string | number | null): ExamTrack {
  * haftalık deneme çözülmez.
  */
 export function isExamYearStudent(gradeRaw?: string | number | null): boolean {
-  if (!gradeRaw) return false;
+  // Sınava hazırlanmayan kullanıcıya sayaç, deneme ve deneme hatırlatması yok.
+  if (!gradeRaw || isNoExamStudent(gradeRaw)) return false;
   const g = parseGradeNumber(gradeRaw);
   return g === 8 || g === 12;
 }
