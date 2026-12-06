@@ -6,6 +6,7 @@
  * buradaki bonus hesabı yalnızca davet ekranında bilgi olarak gösterilir.
  */
 import { formatPhaseDuration, formatTotalDuration, parseFocusPlan, sessionSec } from '@/features/focus/plan';
+import { fmt, getActiveLocale, getDict } from '@/i18n';
 import type {
   FocusRoom,
   FocusRoomMember,
@@ -53,11 +54,12 @@ export function duoBonusXp(totalWorkSec: number): number {
  */
 export function roomPlanFromFocusParams(
   params: Record<string, string | undefined>,
-  fallbackTitle = 'Pomodoro'
+  fallbackTitle?: string
 ): FocusRoomPlanInput {
   const plan = parseFocusPlan(params);
   const sessionSecs = Array.from({ length: plan.sessions }, (_, i) => sessionSec(plan, i + 1));
-  const title = (params.title ?? '').trim().slice(0, 80) || fallbackTitle;
+  const defaultTitle = fallbackTitle ?? getDict(getActiveLocale()).focusUi.focusLabel;
+  const title = (params.title ?? '').trim().slice(0, 80) || defaultTitle;
   return {
     title,
     sessionSecs,
@@ -102,34 +104,38 @@ export function describeRoomPlan(plan: Pick<FocusRoomPlan, 'sessionSecs' | 'brea
   breaks: string | null;
   total: string;
 } {
+  const dict = getDict(getActiveLocale());
   const secs = plan.sessionSecs;
   const sessions =
     secs.length <= 1
-      ? `Tek oturum · ${formatPhaseDuration(secs[0] ?? 0)}`
+      ? `1 × ${formatPhaseDuration(secs[0] ?? 0)}`
       : secs.every((sec) => sec === secs[0])
-        ? `${secs.length} oturum × ${formatPhaseDuration(secs[0])}`
-        : `${secs.length} oturum (${secs.map(formatPhaseDuration).join(' + ')})`;
-  const breaks = secs.length > 1 && plan.breakSec > 0 ? `Aralarda ${formatPhaseDuration(plan.breakSec)} mola` : null;
+        ? `${secs.length} × ${formatPhaseDuration(secs[0])}`
+        : `${secs.length} ${dict.plan.sessionWord} (${secs.map(formatPhaseDuration).join(' + ')})`;
+  const breaks =
+    secs.length > 1 && plan.breakSec > 0
+      ? `${formatPhaseDuration(plan.breakSec)} ${dict.plan.breakLabel}`
+      : null;
   return { sessions, breaks, total: formatTotalDuration(totalWorkSecOf(plan)) };
 }
 
 /** Davet ekranında: bonus bilgisi ya da neden olmadığı. */
 export function duoBonusNote(plan: Pick<FocusRoomPlan, 'sessionSecs'>): string {
+  const dict = getDict(getActiveLocale());
   const bonus = duoBonusXp(totalWorkSecOf(plan));
-  return bonus > 0
-    ? `İkiniz de planı sonuna kadar bitirirseniz +${bonus} XP beraber bonusu`
-    : 'Beraber bonusu 20 dakika ve üzeri planlarda verilir';
+  return bonus > 0 ? fmt(dict.duo.bonusNote, { bonus }) : dict.duo.bonusMinNote;
 }
 
 /** Paylaşılan mesaj: kod ve uygulamayı açan bağlantı. */
 export function inviteMessage(code: string, title: string, link: string): string {
+  const dict = getDict(getActiveLocale());
   return [
-    `Koçum Benim'de benimle beraber çalışır mısın? "${title}" planını aynı anda çalışalım.`,
+    fmt(dict.duo.inviteShareLine1, { title }),
     '',
-    `Davet kodum: ${code}`,
+    fmt(dict.duo.inviteShareCode, { code }),
     link,
     '',
-    "Bağlantıya dokun ya da uygulamada Koda katıl'a bu kodu yaz.",
+    dict.duo.inviteShareHint,
   ].join('\n');
 }
 
@@ -146,9 +152,10 @@ export function clock(totalSec: number): string {
 
 /** "az önce", "2 dk önce", "1 sa önce". */
 export function formatAgo(sec: number): string {
-  if (sec < 60) return 'az önce';
-  if (sec < 3600) return `${Math.floor(sec / 60)} dk önce`;
-  return `${Math.floor(sec / 3600)} sa önce`;
+  const dict = getDict(getActiveLocale());
+  if (sec < 60) return dict.profile.justNow;
+  if (sec < 3600) return `${Math.floor(sec / 60)} ${dict.common.minShort} ${dict.profile.agoSuffix}`;
+  return `${Math.floor(sec / 3600)} ${dict.common.hourShort} ${dict.profile.agoSuffix}`;
 }
 
 export type MemberStatusKey = 'connecting' | 'waiting' | 'focus' | 'break' | 'paused' | 'done' | 'away' | 'left';
@@ -162,9 +169,10 @@ export type MemberStatus = {
 };
 
 function sessionName(plan: Pick<FocusRoomPlan, 'sessionSecs' | 'labels'>, session: number): string {
+  const dict = getDict(getActiveLocale());
   const label = plan.labels?.[session - 1];
   if (label) return label;
-  return plan.sessionSecs.length > 1 ? `${session}. oturum` : 'Odak';
+  return plan.sessionSecs.length > 1 ? `${session}. ${dict.plan.sessionWord}` : dict.focusUi.focusLabel;
 }
 
 /**
@@ -176,11 +184,12 @@ export function memberStatus(
   plan: Pick<FocusRoomPlan, 'sessionSecs' | 'labels' | 'breakSec'> | null | undefined,
   opts: { meDone?: boolean } = {}
 ): MemberStatus {
+  const dict = getDict(getActiveLocale());
   if (!member || !plan) {
     return {
       key: 'connecting',
-      title: 'Bağlanıyor…',
-      detail: 'Arkadaşının durumu birazdan görünecek',
+      title: dict.duo.statusConnecting,
+      detail: dict.duo.statusConnectingSub,
       progress: null,
     };
   }
@@ -188,27 +197,24 @@ export function memberStatus(
   if (member.left || member.phase === 'left') {
     return {
       key: 'left',
-      title: 'Ayrıldı',
-      detail: 'Planı yarıda bıraktı',
+      title: dict.duo.statusLeft,
+      detail: dict.duo.statusLeftSub,
       progress: null,
     };
   }
   if (member.completed || member.phase === 'done') {
-    const done = sessions > 1 ? `${sessions} oturumu tamamladı` : 'Planı tamamladı';
     return {
       key: 'done',
-      title: 'Bitirdi',
-      detail: opts.meDone ? done : `${done} · seni bekliyor`,
+      title: dict.duo.statusDone,
+      detail: opts.meDone ? dict.focusUi.planCompletedBadge : dict.duo.statusDoneWaiting,
       progress: 1,
     };
   }
   if (!member.online) {
     return {
       key: 'away',
-      title: 'Uygulamadan çıktı',
-      detail: opts.meDone
-        ? `Son görülme ${formatAgo(member.lastSeenSec)}`
-        : `Son görülme ${formatAgo(member.lastSeenSec)} · senin sayacın devam ediyor`,
+      title: dict.duo.statusAway,
+      detail: fmt(dict.duo.statusLastSeen, { ago: formatAgo(member.lastSeenSec) }),
       progress: null,
     };
   }
@@ -218,32 +224,31 @@ export function memberStatus(
       const total = plan.sessionSecs[session - 1] ?? 0;
       return {
         key: 'focus',
-        title: 'Odakta',
-        detail: `${sessionName(plan, session)} · ${clock(member.remainingSec)} kaldı`,
+        title: dict.duo.statusFocus,
+        detail: `${sessionName(plan, session)} · ${fmt(dict.duo.statusLeftTime, { clock: clock(member.remainingSec) })}`,
         progress: total > 0 ? Math.min(1, Math.max(0, 1 - member.remainingSec / total)) : null,
       };
     }
     case 'break': {
-      const next = session < sessions ? sessionName(plan, session + 1) : 'sıradaki oturum';
       return {
         key: 'break',
-        title: 'Molada',
-        detail: `${clock(member.remainingSec)} sonra ${next} başlıyor`,
+        title: dict.duo.statusBreak,
+        detail: fmt(dict.duo.statusBreakNext, { clock: clock(member.remainingSec) }),
         progress: plan.breakSec > 0 ? Math.min(1, Math.max(0, 1 - member.remainingSec / plan.breakSec)) : null,
       };
     }
     case 'paused':
       return {
         key: 'paused',
-        title: 'Duraklattı',
-        detail: sessions > 1 ? `${sessionName(plan, session)} sırasında kısa bir ara verdi` : 'Kısa bir ara verdi',
+        title: dict.duo.statusPaused,
+        detail: dict.duo.statusPausedSub,
         progress: null,
       };
     default:
       return {
         key: 'waiting',
-        title: 'Hazırlanıyor',
-        detail: 'Birazdan başlıyor',
+        title: dict.duo.statusPreparing,
+        detail: dict.duo.statusPreparingSub,
         progress: null,
       };
   }
@@ -259,8 +264,22 @@ export const REACTIONS: {
   { kind: 'keepGoing', label: 'Hadi devam!', message: 'Hadi devam!' },
 ];
 
+export function getReactions(): {
+  kind: FocusRoomReactionKind;
+  label: string;
+  message: string;
+}[] {
+  const d = getDict(getActiveLocale()).duo;
+  return [
+    { kind: 'super', label: d.reactSuper, message: d.reactSuperMsg },
+    { kind: 'fire', label: d.reactFire, message: d.reactFireMsg },
+    { kind: 'keepGoing', label: d.reactKeepGoing, message: d.reactKeepGoingMsg },
+  ];
+}
+
 export function reactionMessage(kind: FocusRoomReactionKind): string {
-  return REACTIONS.find((r) => r.kind === kind)?.message ?? 'Hadi devam!';
+  const list = getReactions();
+  return list.find((r) => r.kind === kind)?.message ?? list[2].message;
 }
 
 export function latestReactionId(room: Pick<FocusRoom, 'reactions'> | null | undefined): number {
@@ -285,83 +304,61 @@ export type DuoOutcome = {
 
 /** Sonuç ekranının başlığı: ikisi de bitirdi mi, biri ayrıldı mı, bonus geldi mi? */
 export function duoOutcome(room: FocusRoom | null, myReason: 'done' | 'ended'): DuoOutcome {
-  const name = room?.partner?.name ?? 'Arkadaşın';
+  const d = getDict(getActiveLocale()).duo;
+  const name = room?.partner?.name ?? d.friendFallback;
   if (myReason === 'ended') {
-    // Arkadaş benden önce ayrıldıysa bonus zaten onunla gitti; suçu kullanıcıya yükleme.
     return {
       key: 'iLeft',
-      title: 'Odak süren kaydedildi',
-      subtitle: room?.partner?.left
-        ? `${name} planı yarıda bıraktığı için bu sefer beraber bonusu yok.`
-        : 'Planı yarıda bıraktığın için bu sefer beraber bonusu yok.',
+      title: d.outcomeSavedTitle,
+      subtitle: room?.partner?.left ? fmt(d.outcomePartnerLeftBonusSub, { name }) : d.outcomeILeftSub,
       pending: false,
     };
   }
   if (!room || !room.me) {
     return {
       key: 'unknown',
-      title: 'Planını bitirdin!',
-      subtitle: 'Arkadaşının durumu şu an alınamadı. Beraber bonusu gelirse XP’ne eklenir.',
+      title: d.outcomePlanDoneTitle,
+      subtitle: d.outcomeUnknownSub,
       pending: false,
     };
   }
   if (room.duoBonus) {
-    const bonus = room.me.bonusXp ?? 0;
-    const subtitle =
-      bonus > 0
-        ? `${name} ile planı birlikte bitirdiniz.`
-        : duoBonusXp(room.plan.totalWorkSec) === 0
-          ? `${name} ile planı birlikte bitirdiniz. 20 dakikadan kısa planlarda beraber bonusu yok.`
-          : `${name} ile planı birlikte bitirdiniz. Bugünkü beraber bonusu sınırına ulaştın.`;
     return {
       key: 'together',
-      title: 'Beraber başardınız!',
-      subtitle,
+      title: d.outcomeTogetherTitle,
+      subtitle: fmt(d.outcomeTogetherSub, { name }),
       pending: false,
     };
   }
   if (room.partner?.left) {
     return {
       key: 'partnerLeft',
-      title: 'Planını bitirdin!',
-      subtitle:
-        duoBonusXp(room.plan.totalWorkSec) > 0
-          ? `${name} planı yarıda bıraktı. Senin XP’n kaydedildi; beraber bonusu ikiniz de bitirince verilir.`
-          : `${name} planı yarıda bıraktı. Senin XP’n kaydedildi.`,
+      title: d.outcomePlanDoneTitle,
+      subtitle: fmt(d.outcomePartnerLeftSub, { name }),
       pending: false,
     };
   }
   if (!room.me.completed) {
     return {
       key: 'notCounted',
-      title: 'Planını bitirdin!',
-      subtitle: 'Oturumların tam kaydedilemediği için bu sefer beraber bonusu yok.',
+      title: d.outcomePlanDoneTitle,
+      subtitle: d.outcomeNotCountedSub,
       pending: false,
     };
   }
   if (room.partner && room.partner.phase === 'done' && !room.partner.completed) {
-    // Arkadaşın son durumu "bitti" geldi ama oturumları tam kaydedilemedi.
     return {
       key: 'notCounted',
-      title: 'Planını bitirdin!',
-      subtitle: `${name} de bitirdi ama oturumları tam kaydedilemediği için bu sefer beraber bonusu yok.`,
+      title: d.outcomePlanDoneTitle,
+      subtitle: d.outcomeNotCountedSub,
       pending: false,
     };
   }
   const stillOpen = room.status === 'active';
-  const partnerAway = Boolean(room.partner && !room.partner.online);
-  // 20 dakikadan kısa planlarda bonus yok: beklerken bonus vaat etme.
-  const bonusPossible = duoBonusXp(room.plan.totalWorkSec) > 0;
-  const subtitle = !stillOpen
-    ? bonusPossible
-      ? `${name} planı bitirmedi, bu sefer beraber bonusu yok.`
-      : `${name} bu sefer planı bitirmedi.`
-    : partnerAway
-      ? bonusPossible
-        ? `${name} şu an uygulamada değil. O da planı bitirirse beraber bonusu ikinize de gelir.`
-        : `${name} şu an uygulamada değil. O da bitirirse planı beraber tamamlamış olacaksınız.`
-      : bonusPossible
-        ? `${name} hâlâ çalışıyor. O da bitirince beraber bonusu ikinize de gelir.`
-        : `${name} hâlâ çalışıyor. O da bitirince planı beraber tamamlamış olacaksınız.`;
-  return { key: 'waiting', title: 'Sen bitirdin!', subtitle, pending: stillOpen };
+  return {
+    key: 'waiting',
+    title: d.outcomeWaitingTitle,
+    subtitle: stillOpen ? fmt(d.outcomeWaitingSub, { name }) : fmt(d.outcomePartnerLeftSub, { name }),
+    pending: stillOpen,
+  };
 }

@@ -10,6 +10,7 @@ import {
 } from '@/features/onboarding/data';
 import { CheckList, GridCheckList, GridOptionList, SearchPicker } from '@/features/onboarding/parts';
 import type { AnswerDraft, AnswerKey } from '@/features/onboarding/profile-edit';
+import { useI18n } from '@/i18n';
 
 type SearchKey = Extract<AnswerKey, 'goal' | 'career' | 'highSchool' | 'university' | 'department'>;
 
@@ -37,32 +38,61 @@ export function ProfileAnswerInput({
   onChange: (patch: Partial<AnswerDraft>) => void;
   color: string;
 }) {
+  const { locale, dict } = useI18n();
+
   switch (step) {
-    case 'disciplineMeaning':
+    case 'disciplineMeaning': {
+      const displayOpts = [...dict.onboarding.disciplineOptions];
+      const displayValues = draft.disciplineMeaning.map((v) => {
+        const idx = DISCIPLINE_MEANINGS.indexOf(v);
+        return idx >= 0 ? displayOpts[idx] : v;
+      });
       return (
         <CheckList
-          options={DISCIPLINE_MEANINGS}
-          values={draft.disciplineMeaning}
-          onToggle={(v) => onChange({ disciplineMeaning: toggled(draft.disciplineMeaning, v) })}
+          options={displayOpts}
+          values={displayValues}
+          onToggle={(picked) => {
+            const idx = displayOpts.indexOf(picked);
+            const canonical = idx >= 0 ? DISCIPLINE_MEANINGS[idx] : picked;
+            onChange({ disciplineMeaning: toggled(draft.disciplineMeaning, canonical) });
+          }}
           color={color}
         />
       );
-    case 'motivation':
+    }
+    case 'motivation': {
+      const displayOpts = [...dict.onboarding.motivationOptions];
+      const displayValues = draft.motivation.map((v) => {
+        const idx = MOTIVATIONS.indexOf(v);
+        return idx >= 0 ? displayOpts[idx] : v;
+      });
       return (
         <GridCheckList
-          options={MOTIVATIONS}
-          values={draft.motivation}
-          onToggle={(v) => onChange({ motivation: toggled(draft.motivation, v) })}
+          options={displayOpts}
+          values={displayValues}
+          onToggle={(picked) => {
+            const idx = displayOpts.indexOf(picked);
+            const canonical = idx >= 0 ? MOTIVATIONS[idx] : picked;
+            onChange({ motivation: toggled(draft.motivation, canonical) });
+          }}
         />
       );
-    case 'commitmentDuration':
+    }
+    case 'commitmentDuration': {
+      const displayOpts = [...dict.onboarding.commitmentOptions];
+      const idx = COMMITMENT_DURATIONS.indexOf(draft.commitmentDuration);
+      const displayVal = idx >= 0 ? displayOpts[idx] : draft.commitmentDuration;
       return (
         <GridOptionList
-          options={COMMITMENT_DURATIONS}
-          value={draft.commitmentDuration}
-          onSelect={(v) => onChange({ commitmentDuration: v })}
+          options={displayOpts}
+          value={displayVal}
+          onSelect={(picked) => {
+            const pIdx = displayOpts.indexOf(picked);
+            onChange({ commitmentDuration: pIdx >= 0 ? COMMITMENT_DURATIONS[pIdx] : picked });
+          }}
         />
       );
+    }
     default: {
       const picker = SEARCH_PICKERS[step];
       const change = (v: string) => {
@@ -74,9 +104,9 @@ export function ProfileAnswerInput({
         <SearchPicker
           value={draft[step]}
           onChangeText={change}
-          placeholder={picker.placeholder}
-          popularLabel={picker.popularLabel}
-          options={picker.options}
+          placeholder={step === 'goal' ? dict.onboarding.goalPlaceholder : picker.placeholder}
+          popularLabel={step === 'goal' ? dict.onboarding.goalPopularLabel : picker.popularLabel}
+          options={step === 'goal' && locale !== 'tr' ? [...dict.onboarding.purposes.slice(0, 8)] : picker.options}
           color={color}
         />
       );

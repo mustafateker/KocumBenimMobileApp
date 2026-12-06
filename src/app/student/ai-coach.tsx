@@ -20,11 +20,25 @@ import { RaccoonIcon } from '@/components/raccoon-icon';
 import { RewardChoiceModal } from '@/components/reward-choice-modal';
 import { ScreenBackground, ScreenHeader } from '@/components/screen';
 import { Card, Txt } from '@/components/ui';
+import { coachBrandName, fmt, useI18n } from '@/i18n';
 import { isRewardedAdReady, preloadRewardedAd, showRewardedAd } from '@/lib/ads';
+import {
+  executeAiStudyPlan,
+  isStudyPlanRequest,
+  startOrAdvancePlanner,
+  type PlannerDraftState,
+} from '@/lib/ai-study-planner';
 import { getAiCoachContext, sendAiCoachMessage } from '@/lib/api';
 import { markAiCoachUsed, triggerPlayReviewOnLeaveAiCoach } from '@/lib/play-review';
 import { useStudent } from '@/lib/session';
-import { isNoExamStudent } from '@/lib/student-mode';
+import { gradeDisplayLabel, isNoExamStudent } from '@/lib/student-mode';
+import {
+  addDaysToKey,
+  describePlanItemSessions,
+  formatPlanDate,
+  planItemTitle,
+  toDateKey,
+} from '@/lib/study-plan';
 import { useSubscription } from '@/lib/subscription';
 import type { AiChatMessage, AiCoachContext } from '@/lib/types';
 import {
@@ -38,6 +52,9 @@ import {
 } from '@/lib/usage-limits';
 import { Accent, Border, DetailAccent, Font, OnColor, Palette, Radius, Space, pillRadius } from '@/theme/tokens';
 
+const LOOKS_TURKISH_RE =
+  /[çğıöşüÇĞİÖŞÜ]|\b(Merhaba|çalışma|soru|hedefin|günlük|dakika|ödev|oturum|sınıf|konu)\b/i;
+
 const QUICK_QUESTIONS = [
   {
     id: 'analysis',
@@ -50,9 +67,9 @@ const QUICK_QUESTIONS = [
     prompt: 'Eksiklerime ve sınıfıma göre öncelikle hangi konulara çalışmam lazım?',
   },
   {
-    id: 'task',
-    label: 'Bugün bana ödev ata',
-    prompt: 'Sınıfıma ve eksik konularıma göre bugün için bana ödev atar mısın?',
+    id: 'study-plan',
+    label: '2 günlük çalışma planı oluştur',
+    prompt: 'Çalışma Planım için bana önümüzdeki günlere oturumlar halinde çalışma planı oluşturur musun?',
   },
   {
     id: 'time',
@@ -69,25 +86,23 @@ const QUICK_QUESTIONS = [
 export default function AiCoachScreen() {
   const router = useRouter();
   const student = useStudent();
+  const { locale, dict } = useI18n();
+  const brand = coachBrandName(locale);
+  const noExam = isNoExamStudent(student.grade);
   const insets = useSafeAreaInsets();
   const listRef = useRef<FlatList<AiChatMessage>>(null);
   const { isPro, presentPaywall, openProOffer } = useSubscription();
 
-  /** Gunluk Koçum hakki bitti: once baglama ozel fayda sayfasi (A/B), sonra paywall. */
+  /** Gunluk Koçum hakki bitti: dogrudan magaza paywall ekranini ac. */
   const offerProForAi = useCallback(async () => {
-    const status = await getAiQuotaStatus(false);
-    return openProOffer('ai_quota', {
-      title: status.used > 0 ? `Bugün ${status.used} Koçum mesajını kullandın` : 'Bugünkü Koçum hakların bitti',
-      subtitle: "Yarın yeni hakların gelir. Pro ile Koçum'la istediğin kadar konuş.",
-      primaryBenefit: 'ai',
-      dismissLabel: 'Yarın devam ederim',
-    });
+    return openProOffer('ai_quota');
   }, [openProOffer]);
 
   const [context, setContext] = useState<AiCoachContext | null>(null);
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [plannerState, setPlannerState] = useState<PlannerDraftState | null>(null);
   const [quotaDialogOpen, setQuotaDialogOpen] = useState(false);
   const [remainingAi, setRemainingAi] = useState<number>(isPro ? Infinity : FREE_DAILY_AI_LIMIT);
   const [remainingAdUnlocks, setRemainingAdUnlocks] = useState<number>(MAX_DAILY_AI_REWARDED_ADS);
@@ -109,38 +124,43 @@ export default function AiCoachScreen() {
   );
 
   const loadContext = useCallback(async () => {
+    const firstName = (student.nickname || (student.name || '').split(' ')[0] || '').trim();
+    const localizedGreeting = fmt(dict.coach.fallbackGreeting, { name: firstName });
     try {
       const ctx = await getAiCoachContext();
       setContext(ctx);
+      const greetingText =
+        locale !== 'tr' && (!ctx.greeting || LOOKS_TURKISH_RE.test(ctx.greeting))
+          ? localizedGreeting
+          : ctx.greeting || localizedGreeting;
 
       setMessages((prev) => {
-        if (prev.length > 0) return prev;
+        if (prev.length > 1 || (prev.length === 1 && !prev[0].id.startsWith('init-greeting'))) {
+          return prev;
+        }
         return [
           {
             id: 'init-greeting',
             role: 'raccoon',
-            text: ctx.greeting,
+            text: greetingText,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           },
         ];
       });
     } catch {
       setMessages((prev) => {
-        if (prev.length > 0) return prev;
-        const name = student.nickname ?? student.name.split(' ')[0];
-        // Sınava hazırlanmayan kullanıcıya sınıf adı söylenmez.
-        const grade = isNoExamStudent(student.grade) ? null : (student.grade ?? '8. Sınıf');
+        if (prev.length > 0 && !prev[0].id.startsWith('init-greeting')) return prev;
         return [
           {
             id: 'init-greeting-fallback',
             role: 'raccoon',
-            text: `Merhaba ${name}. ${grade ? `${grade} çalışma verilerini` : 'Çalışma verilerini'}, görevlerini ve odak süreni birlikte takip ediyoruz. Aşağıdaki hazır başlıkları seçebilir veya sorununuzu doğrudan yazabilirsin.`,
+            text: localizedGreeting,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           },
         ];
       });
     }
-  }, [student.grade, student.name, student.nickname]);
+  }, [student.name, student.nickname, dict, locale]);
 
   useFocusEffect(
     useCallback(() => {
@@ -158,7 +178,97 @@ export default function AiCoachScreen() {
       const trimmed = (textToSend ?? input).trim();
       if (!trimmed || sending) return;
 
+      const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const userMsg: AiChatMessage = {
+        id: `user-${Date.now()}`,
+        role: 'student',
+        text: trimmed,
+        timestamp: nowTime,
+      };
+
+      // Etkileşimli Çalışma Planım sihirbazı: tamamen Koçum Pro özelliği.
+      // Ücretsiz kullanıcı planlama isterse doğrudan Pro bilgisi verilip Paywall açılır.
+      const enteringPlanner = plannerState !== null || isStudyPlanRequest(trimmed);
       let effectivePro = isPro || overridePro;
+      if (enteringPlanner && !effectivePro) {
+        Keyboard.dismiss();
+        setPlannerState(null);
+        setMessages((prev) => [
+          ...prev,
+          userMsg,
+          {
+            id: `raccoon-${Date.now() + 1}`,
+            role: 'raccoon',
+            text: dict.misc.autoPlanProReply,
+            timestamp: nowTime,
+          },
+        ]);
+        if (!textToSend) setInput('');
+        setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
+        const upgraded = await presentPaywall('ai_auto_plan');
+        if (!upgraded) return;
+        setRemainingAi(Infinity);
+        effectivePro = true;
+      }
+
+      let readyPlanParams: {
+        days: number;
+        dailyMinutes: number;
+        focusSubjects: string[];
+        preferredKinds: import('@/lib/study-plan').PlanKind[];
+        note?: string;
+      } | null = null;
+
+      if (enteringPlanner) {
+        const topWeakItem = context?.weakTopics?.[0]
+          ? { subject: context.weakTopics[0].subject, topic: context.weakTopics[0].topic }
+          : null;
+        const stepResult = startOrAdvancePlanner(
+          trimmed,
+          plannerState,
+          student,
+          context?.student?.targetMinutes,
+          topWeakItem
+        );
+        if (stepResult.status === 'cancelled') {
+          setPlannerState(null);
+          setMessages((prev) => [
+            ...prev,
+            userMsg,
+            {
+              id: `raccoon-${Date.now() + 1}`,
+              role: 'raccoon',
+              text: stepResult.replyText,
+              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            },
+          ]);
+          if (!textToSend) setInput('');
+          setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
+          return;
+        }
+        if (stepResult.status === 'question') {
+          if (Platform.OS !== 'web') {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          }
+          setPlannerState(stepResult.nextState);
+          setMessages((prev) => [
+            ...prev,
+            userMsg,
+            {
+              id: `raccoon-${Date.now() + 1}`,
+              role: 'raccoon',
+              text: stepResult.questionText,
+              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              quickOptions: stepResult.quickOptions,
+            },
+          ]);
+          if (!textToSend) setInput('');
+          setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
+          return;
+        }
+        readyPlanParams = stepResult.params;
+      }
+
       const allowed = await canUseAi(effectivePro);
       if (!allowed) {
         Keyboard.dismiss();
@@ -166,14 +276,15 @@ export default function AiCoachScreen() {
         setRemainingAi(status.remaining);
         setRemainingAdUnlocks(status.remainingAdUnlocks);
 
-        // Reklam hakki bittiyse veya reklam hazir degilse Pro teklifine gec
-        if (status.remainingAdUnlocks <= 0 || !isRewardedAdReady()) {
+        // Gunluk reklam hakki bittiyse dogrudan Pro paywall ac; degilse 1 reklam = +1 prompt secimi goster
+        if (status.remainingAdUnlocks <= 0) {
           preloadRewardedAd(false);
           const upgraded = await offerProForAi();
           if (!upgraded) return;
           setRemainingAi(Infinity);
           effectivePro = true;
         } else {
+          if (!isRewardedAdReady()) preloadRewardedAd(false);
           setPendingPrompt(trimmed);
           setAdNotice(null);
           setQuotaDialogOpen(true);
@@ -190,11 +301,12 @@ export default function AiCoachScreen() {
         const status = await getAiQuotaStatus(false);
         setRemainingAi(status.remaining);
         setRemainingAdUnlocks(status.remainingAdUnlocks);
-        if (status.remainingAdUnlocks <= 0 || !isRewardedAdReady()) {
+        if (status.remainingAdUnlocks <= 0) {
           preloadRewardedAd(false);
           await offerProForAi();
           return;
         }
+        if (!isRewardedAdReady()) preloadRewardedAd(false);
         setPendingPrompt(trimmed);
         setAdNotice(null);
         setQuotaDialogOpen(true);
@@ -203,14 +315,6 @@ export default function AiCoachScreen() {
       setRemainingAi(consumed.remaining);
       setPendingPrompt(null);
       void markAiCoachUsed();
-
-      const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      const userMsg: AiChatMessage = {
-        id: `user-${Date.now()}`,
-        role: 'student',
-        text: trimmed,
-        timestamp: nowTime,
-      };
 
       const updatedHistory = [...messages, userMsg];
       setMessages(updatedHistory);
@@ -222,6 +326,40 @@ export default function AiCoachScreen() {
       setTimeout(() => {
         listRef.current?.scrollToEnd({ animated: true });
       }, 100);
+
+      if (readyPlanParams) {
+        setPlannerState(null);
+        try {
+          const planRes = await executeAiStudyPlan(student, readyPlanParams);
+          const raccoonMsg: AiChatMessage = {
+            id: `raccoon-${Date.now()}`,
+            role: 'raccoon',
+            text: planRes.summary,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            createdPlanItems: planRes.addedItems,
+            geminiUsed: planRes.geminiUsed,
+          };
+          setMessages((prev) => [...prev, raccoonMsg]);
+          loadContext();
+        } catch {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `raccoon-${Date.now()}`,
+              role: 'raccoon',
+              text: dict.coach.planErrorReply,
+              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              geminiUsed: false,
+            },
+          ]);
+        } finally {
+          setSending(false);
+          setTimeout(() => {
+            listRef.current?.scrollToEnd({ animated: true });
+          }, 120);
+        }
+        return;
+      }
 
       try {
         const historyPayload = updatedHistory
@@ -235,55 +373,42 @@ export default function AiCoachScreen() {
           role: 'raccoon',
           text: res.reply,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          createdTasks: res.createdTasks,
           geminiUsed: res.geminiUsed,
         };
 
         setMessages((prev) => [...prev, raccoonMsg]);
-        if (res.createdTasks && res.createdTasks.length > 0) {
-          loadContext();
-          import('expo-notifications')
-            .then((Notifications) => {
-              Notifications.scheduleNotificationAsync({
-                content: {
-                  title: 'Koçun Yeni Ödev Atadı',
-                  body: `${res.createdTasks?.length ?? 1} yeni ödev panona eklendi.`,
-                  data: { type: 'task_assigned' },
-                  sound: true,
-                },
-                trigger: null,
-              }).catch(() => { });
-            })
-            .catch(() => { });
-        }
       } catch {
-        const lower = trimmed.toLowerCase();
-        const grade = context?.student?.grade ?? student.grade ?? '8. Sınıf';
-        const name = student.nickname ?? student.name.split(' ')[0];
-        const target = context?.student?.targetMinutes ?? 60;
-        const todayMin = context?.studyStats?.todayMinutes ?? 0;
-        const yesterdayMin = context?.studyStats?.yesterdayMinutes ?? 0;
-        const topWeak = context?.weakTopics?.[0];
-
         let fallbackReply = '';
-        if (lower.includes('analiz') || lower.includes('doğru') || lower.includes('yanlış')) {
-          if (topWeak) {
-            fallbackReply = `Kayıtlı soru çözümlerine göre ${topWeak.subject} dersi ${topWeak.topic} konusunda %${topWeak.accuracyRate} başarı oranın ve ${topWeak.wrongCount} yanlışın bulunuyor. Bu konudaki yanlışlarını azaltmak için önce konu tekrarı yapıp ardından 20 soruluk test çözmeni öneririm.`;
-          } else {
-            fallbackReply = `${name}, çözdüğün görevlerdeki doğru ve yanlış dağılımın dengeli görünüyor. Görevlerim sekmesinden soru görevlerini tamamladıkça konu bazlı detaylı analizlerin burada güncellenir.`;
-          }
-        } else if (lower.includes('hangi konu') || lower.includes('konulara çalış')) {
-          if (topWeak) {
-            fallbackReply = `Öncelikle yanlış sayının yüksek olduğu ${topWeak.subject} - ${topWeak.topic} konusuna çalışmalısın. 15 dakikalık konu tekrarının ardından 20 soru çözerek bu konuyu pekiştirebilirsin.`;
-          } else {
-            fallbackReply = `${grade} müfredatında eksik kalan konun bulunmuyor. Günlük çalışma rutinine göre sıradaki üniteden konu tekrarı ve 20 soruluk pratik yapabilirsin.`;
-          }
-        } else if (lower.includes('ödev') || lower.includes('görev')) {
-          fallbackReply = `${grade} seviyene uygun çalışma önerin hazır. Sunucu bağlantısı kurulduğunda görevlerin panona otomatik eklenecektir. Şimdilik ana ekrandan 25 dakikalık bir odak oturumu başlatabilirsin.`;
-        } else if (lower.includes('süre') || lower.includes('dakika') || lower.includes('değerlendir')) {
-          fallbackReply = `Günlük adaptif çalışma hedefin ${target} dakika. Dün ${yesterdayMin} dakika, bugün ise şu ana kadar ${todayMin} dakika çalıştın. Kalan süreni 25 dakikalık odak oturumlarıyla tamamlayabilirsin.`;
+        if (locale !== 'tr') {
+          fallbackReply = dict.errors.networkMessage;
         } else {
-          fallbackReply = `${name}, ${grade} hedeflerin doğrultusunda bugün ${target} dakikalık çalışma planın bulunuyor. Soru analizlerini, çalışman gereken konuları veya günlük planını aşağıdaki kısa sorulardan seçerek inceleyebilirsin.`;
+          const lower = trimmed.toLowerCase();
+          const grade = context?.student?.grade ?? student.grade ?? '8. Sınıf';
+          const name = student.nickname ?? student.name.split(' ')[0];
+          const target = context?.student?.targetMinutes ?? 60;
+          const todayMin = context?.studyStats?.todayMinutes ?? 0;
+          const yesterdayMin = context?.studyStats?.yesterdayMinutes ?? 0;
+          const topWeak = context?.weakTopics?.[0];
+
+          if (lower.includes('analiz') || lower.includes('doğru') || lower.includes('yanlış')) {
+            if (topWeak) {
+              fallbackReply = `Kayıtlı soru çözümlerine göre ${topWeak.subject} dersi ${topWeak.topic} konusunda %${topWeak.accuracyRate} başarı oranın ve ${topWeak.wrongCount} yanlışın bulunuyor. Bu konudaki yanlışlarını azaltmak için önce konu tekrarı yapıp ardından 20 soruluk test çözmeni öneririm.`;
+            } else {
+              fallbackReply = `${name}, çözdüğün görevlerdeki doğru ve yanlış dağılımın dengeli görünüyor. Görevlerim sekmesinden soru görevlerini tamamladıkça konu bazlı detaylı analizlerin burada güncellenir.`;
+            }
+          } else if (lower.includes('hangi konu') || lower.includes('konulara çalış')) {
+            if (topWeak) {
+              fallbackReply = `Öncelikle yanlış sayının yüksek olduğu ${topWeak.subject} - ${topWeak.topic} konusuna çalışmalısın. 15 dakikalık konu tekrarının ardından 20 soru çözerek bu konuyu pekiştirebilirsin.`;
+            } else {
+              fallbackReply = `${grade} müfredatında eksik kalan konun bulunmuyor. Günlük çalışma rutinine göre sıradaki üniteden konu tekrarı ve 20 soruluk pratik yapabilirsin.`;
+            }
+          } else if (lower.includes('ödev') || lower.includes('görev')) {
+            fallbackReply = `${grade} seviyene uygun çalışma önerin hazır. Sunucu bağlantısı kurulduğunda görevlerin panona otomatik eklenecektir. Şimdilik ana ekrandan 25 dakikalık bir odak oturumu başlatabilirsin.`;
+          } else if (lower.includes('süre') || lower.includes('dakika') || lower.includes('değerlendir')) {
+            fallbackReply = `Günlük adaptif çalışma hedefin ${target} dakika. Dün ${yesterdayMin} dakika, bugün ise şu ana kadar ${todayMin} dakika çalıştın. Kalan süreni 25 dakikalık odak oturumlarıyla tamamlayabilirsin.`;
+          } else {
+            fallbackReply = `${name}, ${grade} hedeflerin doğrultusunda bugün ${target} dakikalık çalışma planın bulunuyor. Soru analizlerini, çalışman gereken konuları veya günlük planını aşağıdaki kısa sorulardan seçerek inceleyebilirsin.`;
+          }
         }
 
         const fallbackMsg: AiChatMessage = {
@@ -303,20 +428,18 @@ export default function AiCoachScreen() {
       }
     },
     [
-      context?.student?.grade,
-      context?.student?.targetMinutes,
-      context?.studyStats?.todayMinutes,
-      context?.studyStats?.yesterdayMinutes,
-      context?.weakTopics,
+      context,
       input,
       loadContext,
       messages,
+      plannerState,
       sending,
-      student.grade,
-      student.name,
-      student.nickname,
+      student,
       isPro,
       offerProForAi,
+      presentPaywall,
+      dict,
+      locale,
     ]
   );
 
@@ -347,7 +470,7 @@ export default function AiCoachScreen() {
     }
 
     if (res.reason === 'dismissed') {
-      setAdNotice('Ödül kazanmak için video reklamı sonuna kadar izlemen gerekiyor.');
+      setAdNotice(dict.misc.watchFullAdNotice);
       setQuotaDialogOpen(true);
       return;
     }
@@ -366,7 +489,7 @@ export default function AiCoachScreen() {
         void handleSend(queued, true);
       }
     }
-  }, [adLoading, isPro, pendingPrompt, handleSend, offerProForAi]);
+  }, [adLoading, isPro, pendingPrompt, handleSend, offerProForAi, dict.misc.watchFullAdNotice]);
 
   const handleUpgradeFromQuotaModal = useCallback(async () => {
     setQuotaDialogOpen(false);
@@ -393,18 +516,64 @@ export default function AiCoachScreen() {
       ? Object.values(student.curriculumProgress).find((v) => typeof v === 'string' && v.trim().length > 0)
       : undefined;
   const recTopicTitle = context?.dailyRecommendations?.[0]?.topic;
-  const topWeak = context?.weakTopics?.[0]?.topic ?? recTopicTitle ?? firstProgressedTopic ?? 'Dengeli';
-  const quickQuestions = context?.suggestedPrompts && context.suggestedPrompts.length > 0 ? context.suggestedPrompts : QUICK_QUESTIONS;
+  const rawTopic = context?.weakTopics?.[0]?.topic ?? recTopicTitle ?? firstProgressedTopic;
+  const focusPurposeDisplay = gradeDisplayLabel(student.grade, student.goal) ?? dict.profile.personalFocus;
+  const topWeak =
+    noExam || (locale !== 'tr' && (!rawTopic || LOOKS_TURKISH_RE.test(rawTopic)))
+      ? locale !== 'tr' && LOOKS_TURKISH_RE.test(focusPurposeDisplay)
+        ? dict.profile.personalFocus
+        : focusPurposeDisplay
+      : (rawTopic ?? 'Dengeli');
+  const localizedFocusQuickQuestions = [
+    {
+      id: 'study-plan',
+      label: dict.coach.planPromptLabelFocus,
+      prompt: dict.coach.planPromptValueFocus,
+    },
+    {
+      id: 'time',
+      label: dict.coach.quickTimeLabel,
+      prompt: dict.coach.quickTimePrompt,
+    },
+    {
+      id: 'today',
+      label: dict.coach.quickTodayLabel,
+      prompt: dict.coach.quickTodayPrompt,
+    },
+  ];
+  const backendPromptsUsable =
+    context?.suggestedPrompts &&
+    context.suggestedPrompts.length > 0 &&
+    (locale === 'tr' || !context.suggestedPrompts.some((p) => LOOKS_TURKISH_RE.test(p.label)));
+  const rawQuickQuestions = backendPromptsUsable
+    ? context.suggestedPrompts!
+    : noExam || locale !== 'tr'
+      ? localizedFocusQuickQuestions
+      : QUICK_QUESTIONS;
+  const quickQuestions = rawQuickQuestions.map((q) =>
+    q.id === 'task'
+      ? {
+          id: 'study-plan',
+          label: noExam || locale !== 'tr' ? dict.coach.planPromptLabelFocus : '2 günlük çalışma planı oluştur',
+          prompt:
+            noExam || locale !== 'tr'
+              ? dict.coach.planPromptValueFocus
+              : 'Çalışma Planım için bana önümüzdeki günlere oturumlar halinde çalışma planı oluşturur musun?',
+        }
+      : q
+  );
 
   return (
     <ScreenBackground>
       <View style={[styles.container, { paddingTop: insets.top + Space.md }]}>
         <View style={styles.headerPad}>
           <ScreenHeader
-            title="Koçum"
+            title={brand}
             subtitle={
-              // Sınava hazırlanmayan kullanıcıya sınıf adı gösterilmez.
-              isNoExamStudent(student.grade) ? 'Kişisel Çalışma Koçun' : `${displayGrade} · Kişisel Çalışma Koçun`
+              // Sınava hazırlanmayan kullanıcıda veya Türkçe dışındaki dillerde TR sınıf etiketi gösterilmez.
+              noExam || locale !== 'tr'
+                ? dict.coach.subtitleFocus
+                : fmt(dict.coach.subtitleExam, { grade: displayGrade })
             }
             left={<MenuButton />}
             right={<NotificationBell />}
@@ -431,10 +600,10 @@ export default function AiCoachScreen() {
                 />
                 <Txt variant="tiny" color={isPro ? Accent : Palette.gold} style={styles.quotaBadgeText}>
                   {isPro
-                    ? 'Koçum Pro · Sınırsız AI'
+                    ? dict.coach.unlimitedBadge
                     : remainingAi > 0
-                      ? `Kalan AI Mesaj: ${remainingAi} · Pro ile Sınırsız`
-                      : 'Günlük AI Limiti Doldu (Yükselt)'}
+                      ? dict.coach.remainingBadge.replace('{n}', String(remainingAi))
+                      : dict.coach.limitReachedBadge}
                 </Txt>
               </View>
             </PressScale>
@@ -447,10 +616,10 @@ export default function AiCoachScreen() {
 
               <View style={styles.metricCol}>
                 <Txt variant="tiny" color={Palette.textFaint}>
-                  Günlük Hedef
+                  {dict.coach.dailyGoalLabel}
                 </Txt>
                 <Txt variant="smallStrong" color={Palette.text}>
-                  {targetMinutes} dk
+                  {targetMinutes} {dict.common.minShort}
                 </Txt>
               </View>
 
@@ -458,10 +627,10 @@ export default function AiCoachScreen() {
 
               <View style={styles.metricCol}>
                 <Txt variant="tiny" color={Palette.textFaint}>
-                  Bugün / Dün
+                  {dict.coach.todayYesterdayLabel}
                 </Txt>
                 <Txt variant="smallStrong" color={Palette.text}>
-                  {todayMin} / {yesterdayMin} dk
+                  {todayMin} / {yesterdayMin} {dict.common.minShort}
                 </Txt>
               </View>
 
@@ -469,7 +638,7 @@ export default function AiCoachScreen() {
 
               <View style={[styles.metricCol, styles.metricColWide]}>
                 <Txt variant="tiny" color={Palette.textFaint}>
-                  Öncelikli Konu
+                  {noExam ? dict.coach.focusPurposeLabel : dict.coach.priorityTopicLabel}
                 </Txt>
                 <Txt variant="smallStrong" color={Accent} numberOfLines={1}>
                   {topWeak}
@@ -486,8 +655,15 @@ export default function AiCoachScreen() {
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.chatList}
           showsVerticalScrollIndicator={false}
-          renderItem={({ item }) => (
-            <ChatMessageItem message={item} onGoToTasks={() => router.push('/student/tasks')} />
+          renderItem={({ item, index }) => (
+            <ChatMessageItem
+              message={item}
+              isLatest={index === messages.length - 1}
+              disabled={sending}
+              onSelectQuickOption={(val) => void handleSend(val)}
+              onGoToTasks={() => router.push('/student/tasks')}
+              onGoToStudyPlan={() => router.push('/student/study-plan')}
+            />
           )}
           ListFooterComponent={
             sending ? (
@@ -495,7 +671,7 @@ export default function AiCoachScreen() {
                 <RaccoonIcon size={28} />
                 <View style={styles.typingBubble}>
                   <Txt variant="small" color={Palette.textDim}>
-                    Koçum yanıt hazırlıyor...
+                    {dict.coach.typing}
                   </Txt>
                 </View>
               </View>
@@ -531,7 +707,13 @@ export default function AiCoachScreen() {
             <View style={styles.inputInner}>
               <TextInput
                 style={styles.textInput}
-                placeholder="Koçum'a sor veya ödev iste..."
+                placeholder={
+                  plannerState
+                    ? dict.coach.placeholderReply
+                    : noExam
+                      ? dict.coach.placeholderFocus
+                      : dict.coach.placeholderExam
+                }
                 placeholderTextColor={Palette.textFaint}
                 value={input}
                 onChangeText={setInput}
@@ -559,10 +741,14 @@ export default function AiCoachScreen() {
       <RewardChoiceModal
         visible={quotaDialogOpen}
         icon="sparkles"
-        title="AI Mesaj Hakkın Bitti"
-        message={`Kısa bir video reklam izleyerek anında +${REWARDED_AD_AI_BONUS} AI mesaj hakkı kazanabilir (bugün kalan reklam hakkın: ${remainingAdUnlocks}/${MAX_DAILY_AI_REWARDED_ADS}) veya Koçum Pro ile sınırsız sohbet edebilirsin.`}
-        adLabel={`Reklam İzle (+${REWARDED_AD_AI_BONUS} Mesaj)`}
-        proLabel="Koçum Pro'ya Geç (Sınırsız)"
+        title={dict.coach.quotaModalTitle}
+        message={fmt(dict.coach.quotaModalMessage, {
+          bonus: REWARDED_AD_AI_BONUS,
+          left: remainingAdUnlocks,
+          max: MAX_DAILY_AI_REWARDED_ADS,
+        })}
+        adLabel={fmt(dict.coach.quotaAdBtn, { bonus: REWARDED_AD_AI_BONUS })}
+        proLabel={dict.coach.quotaProBtn}
         canWatchAd={remainingAdUnlocks > 0}
         adLoading={adLoading}
         adNotice={adNotice}
@@ -577,13 +763,30 @@ export default function AiCoachScreen() {
   );
 }
 
+function formatDayTag(dateKey: string, todayLabel: string, tomorrowLabel: string): string {
+  const today = toDateKey(new Date());
+  if (dateKey === today) return todayLabel;
+  if (dateKey === addDaysToKey(today, 1)) return tomorrowLabel;
+  return formatPlanDate(dateKey);
+}
+
 function ChatMessageItem({
   message,
+  isLatest,
+  disabled,
+  onSelectQuickOption,
   onGoToTasks,
+  onGoToStudyPlan,
 }: {
   message: AiChatMessage;
+  isLatest: boolean;
+  disabled: boolean;
+  onSelectQuickOption: (value: string) => void;
   onGoToTasks: () => void;
+  onGoToStudyPlan: () => void;
 }) {
+  const { locale, dict } = useI18n();
+  const brand = coachBrandName(locale);
   const isStudent = message.role === 'student';
 
   if (isStudent) {
@@ -609,7 +812,7 @@ function ChatMessageItem({
         <View style={styles.raccoonBubble}>
           <View style={styles.coachHeader}>
             <Txt variant="tiny" color={Accent}>
-              Koçum
+              {brand}
             </Txt>
             <Txt variant="tiny" color={Palette.textFaint}>
               {message.timestamp}
@@ -619,6 +822,62 @@ function ChatMessageItem({
           <Txt variant="body" color={Palette.text} style={styles.msgText}>
             {message.text}
           </Txt>
+
+          {message.quickOptions && message.quickOptions.length > 0 && isLatest ? (
+            <View style={styles.quickOptionWrap}>
+              {message.quickOptions.map((opt) => (
+                <PressScale
+                  key={opt.label}
+                  onPress={() => onSelectQuickOption(opt.value)}
+                  disabled={disabled}
+                  scaleTo={0.96}
+                >
+                  <View style={styles.quickOptionChip}>
+                    <Txt variant="tiny" color={Accent} style={styles.quickOptionText}>
+                      {opt.label}
+                    </Txt>
+                  </View>
+                </PressScale>
+              ))}
+            </View>
+          ) : null}
+
+          {message.createdPlanItems && message.createdPlanItems.length > 0 ? (
+            <View style={styles.tasksBox}>
+              <View style={styles.tasksBoxHead}>
+                <Ionicons name="calendar-outline" size={16} color={Accent} />
+                <Txt variant="smallStrong" color={Palette.text}>
+                  {dict.coach.addedSessionsTitle}
+                </Txt>
+              </View>
+
+              {message.createdPlanItems.map((item) => (
+                <View key={item.id} style={styles.miniTaskCard}>
+                  <View style={styles.planCardTopRow}>
+                    <Txt variant="smallStrong" numberOfLines={1} style={{ flex: 1 }}>
+                      {planItemTitle(item)}
+                    </Txt>
+                    <View style={styles.planDayBadge}>
+                      <Txt variant="tiny" color={Accent} style={{ fontSize: 10, fontWeight: '700' }}>
+                        {formatDayTag(item.date, dict.common.today, dict.common.tomorrow)}
+                      </Txt>
+                    </View>
+                  </View>
+                  <Txt variant="tiny" color={Palette.textDim}>
+                    {describePlanItemSessions(item)}
+                    {item.note ? ` · ${item.note}` : ''}
+                  </Txt>
+                </View>
+              ))}
+
+              <PressScale onPress={onGoToStudyPlan} scaleTo={0.97} style={styles.goToTasksBtn}>
+                <Txt variant="tiny" color={Accent}>
+                  {dict.coach.openPlanBtn}
+                </Txt>
+                <Ionicons name="arrow-forward" size={12} color={Accent} />
+              </PressScale>
+            </View>
+          ) : null}
 
           {message.createdTasks && message.createdTasks.length > 0 ? (
             <View style={styles.tasksBox}>
@@ -771,6 +1030,34 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     marginTop: 4,
+  },
+  quickOptionWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: Space.xs,
+  },
+  quickOptionChip: {
+    backgroundColor: Accent + '14',
+    borderColor: Accent + '45',
+    borderWidth: Border.thin,
+    borderRadius: pillRadius(24),
+    paddingHorizontal: Space.sm + 2,
+    paddingVertical: 6,
+  },
+  quickOptionText: {
+    fontWeight: '600',
+  },
+  planCardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  planDayBadge: {
+    backgroundColor: Accent + '18',
+    borderRadius: pillRadius(12),
+    paddingHorizontal: 7,
+    paddingVertical: 2,
   },
   typingContainer: {
     flexDirection: 'row',

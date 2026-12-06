@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { fetch as expoFetch } from 'expo/fetch';
 
 import { localTodayStr } from './ai-coach-engine';
+import { requestMockExamAnalysis } from './api';
 import { parseGradeNumber } from './maarif-curriculum';
 import { isNoExamStudent } from './student-mode';
 import type { Student } from './types';
@@ -464,86 +464,25 @@ export async function generateAiExamAnalysis(
     }
   }
 
-  // 1. Koçum Pro (Premium) Kullanıcılar: Sınırsız Gemini Yapay Zeka Koç Analizi
-  const geminiKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY || '';
-  if (isPro && geminiKey) {
+  // 1. Koçum Pro (Premium) Kullanıcılar: Sunucu tarafında Gemini Yapay Zeka Koç Analizi
+  if (isPro) {
     try {
-      const prompt = `ÖĞRENCİ BİLGİSİ:
-- Sınav Sistemi: ${isLgs ? 'MEB LGS (Liselere Geçiş Sistemi, 8. Sınıf)' : 'ÖSYM YKS (Yükseköğretim Kurumları Sınavı, TYT/AYT)'}
-- İsim: ${studentName}
-- Sınıf: ${grade}
-- Hedef: ${targetName}
-- Kayıtlı Deneme Sayısı: ${totalExams}
-- Son Deneme Neti: ${latest.totalNet} Net (Tahmini Puan: ${latest.estimatedScore ?? '-'})
-- Ortalama Net: ${avgNet} Net (En Yüksek: ${maxNet} Net)
-- En Zorlandığı / En Düşük Netli Ders: ${lowestSubj} (${Math.round(lowestAvg * 10) / 10} ortalama net)
-
-ÖNEMLİ KURAL:
-1. Kesinlikle hiçbir emoji kullanma.
-2. Öğrenci denemedeki soruların hangi konudan çıktığı bilgisini girmemiştir (yalnızca ders bazında doğru ve yanlış neti bilinmektedir). Bu yüzden denemede uydurma konu tespiti yapma!
-3. Bunun yerine: Gerçek ${isLgs ? 'MEB LGS' : 'ÖSYM YKS'} sınav istatistiklerine göre, öğrencinin en çok zorlandığı "${lowestSubj}" dersinde her yıl en çok soru çıkan ağırlıklı konuları ve ortalama soru sayılarını listele.
-4. "targetProbability" alanını en fazla 20 karakter olacak şekilde kısa tut (örn: "%78 Hedefe Yakın", "%65 Gelişime Açık"). Uzun açıklama yazma.
-
-JSON ŞEMASI:
-{
-  "summary": "Öğrencinin son netine ve hedefine göre 2-3 cümlelik gerçekçi durum analizi (emojisiz)",
-  "targetProbability": "Kısa rozet metni, en fazla 20 karakter, örn: %78 Hedefe Yakın",
-  "shortcutTopics": [
-    {
-      "subject": "${lowestSubj}",
-      "topic": "Sınavda her yıl en çok soru çıkan ağırlıklı konu adı",
-      "averageQuestions": "Her Yıl Ortalama 3-4 Soru",
-      "potentialGain": "+3 Net"
-    },
-    {
-      "subject": "İkinci ders adı",
-      "topic": "Sınavda her yıl en çok soru çıkan konu adı",
-      "averageQuestions": "Her Yıl Ortalama 2-3 Soru",
-      "potentialGain": "+2 Net"
-    }
-  ],
-  "strategyTip": "Gerçek sınav taktiği (turlama, süre kontrolü)"
-}`;
-      const candidateModels = [
-        'gemini-3.5-flash-lite',
-        'gemini-flash-lite-latest',
-        'gemini-3.1-flash-lite',
-        'gemini-3.5-flash',
-      ];
-
-      for (const model of candidateModels) {
-        try {
-          const res = await expoFetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{ role: 'user', parts: [{ text: prompt }] }],
-                generationConfig: {
-                  temperature: 0.2,
-                  maxOutputTokens: 380,
-                  responseMimeType: 'application/json',
-                },
-              }),
-            }
-          );
-
-          if (res.ok) {
-            const data = await res.json();
-            const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (text) {
-              const clean = text.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
-              const parsed = JSON.parse(clean);
-              if (parsed.summary && parsed.shortcutTopics) {
-                await consumeAiQuota(true);
-                return parsed;
-              }
-            }
-          }
-        } catch {
-          // Sıradaki modeli dene
-        }
+      const res = await requestMockExamAnalysis({
+        isLgs,
+        studentName,
+        grade: String(grade),
+        targetName,
+        totalExams,
+        latestNet: latest.totalNet,
+        estimatedScore: latest.estimatedScore ?? null,
+        avgNet,
+        maxNet,
+        lowestSubject: lowestSubj,
+        lowestAvg,
+      });
+      if (res?.geminiUsed && res.analysis?.summary && res.analysis?.shortcutTopics) {
+        await consumeAiQuota(true);
+        return res.analysis;
       }
     } catch {
       // API çağrısı başarısız olursa sezgisel hesaplamaya devam

@@ -15,6 +15,7 @@ import {
   normalizeRoomCode,
   roomFocusParams,
 } from '@/features/duo/room';
+import { fmt, getActiveLocale, getDict, useI18n } from '@/i18n';
 import { trackEvent } from '@/lib/analytics';
 import { joinFocusRoom, previewFocusRoom } from '@/lib/api';
 import { ApiError } from '@/lib/api-client';
@@ -31,8 +32,9 @@ type Lookup = {
 };
 
 function errorText(err: unknown): string {
-  if (err instanceof ApiError && err.message) return err.message;
-  return 'Davet kontrol edilemedi. İnternet bağlantını kontrol edip tekrar dene.';
+  const locale = getActiveLocale();
+  if (locale === 'tr' && err instanceof ApiError && err.message) return err.message;
+  return getDict(locale).duo.joinError;
 }
 
 /**
@@ -41,6 +43,7 @@ function errorText(err: unknown): string {
  */
 export default function JoinFocusRoom() {
   const { kod } = useLocalSearchParams<{ kod?: string }>();
+  const { dict } = useI18n();
   const { user, loading } = useSession();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -128,13 +131,13 @@ export default function JoinFocusRoom() {
   return (
     <View style={[styles.root, { paddingTop: insets.top + Space.sm }]}>
       <View style={styles.header}>
-        <PressScale onPress={goBack} scaleTo={0.9} hitSlop={8} accessibilityLabel="Geri">
+        <PressScale onPress={goBack} scaleTo={0.9} hitSlop={8} accessibilityLabel={dict.common.back}>
           <View style={styles.backBtn}>
             <Ionicons name="chevron-back" size={20} color={Palette.text} />
           </View>
         </PressScale>
         <Txt variant="bodyStrong" center style={styles.headerTitle}>
-          Beraber Odak
+          {dict.duo.title}
         </Txt>
         <View style={styles.headerSpacer} />
       </View>
@@ -145,9 +148,9 @@ export default function JoinFocusRoom() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.titleBlock}>
-          <Txt variant="title">Koda katıl</Txt>
+          <Txt variant="title">{dict.duo.joinTitle}</Txt>
           <Txt variant="body" color={Palette.textDim}>
-            Arkadaşının gönderdiği 6 haneli kodu yaz.
+            {dict.duo.joinSub}
           </Txt>
         </View>
 
@@ -167,7 +170,7 @@ export default function JoinFocusRoom() {
             caretHidden
             maxLength={16}
             returnKeyType="done"
-            accessibilityLabel="Davet kodu"
+            accessibilityLabel={dict.duo.yourInviteCode}
             style={styles.hiddenInput}
           />
         </View>
@@ -177,7 +180,7 @@ export default function JoinFocusRoom() {
             <View style={styles.pasteBtn}>
               <Ionicons name="clipboard-outline" size={15} color={Palette.textDim} />
               <Txt variant="smallStrong" color={Palette.textDim}>
-                Kopyaladığın kodu yapıştır
+                {dict.duo.pasteCodeBtn}
               </Txt>
             </View>
           </PressScale>
@@ -191,7 +194,7 @@ export default function JoinFocusRoom() {
             </Txt>
             <PressScale onPress={retry} scaleTo={0.95} hitSlop={8}>
               <Txt variant="smallStrong" color={Palette.text}>
-                Tekrar dene
+                {dict.errors.retry}
               </Txt>
             </PressScale>
           </View>
@@ -201,7 +204,7 @@ export default function JoinFocusRoom() {
           <View style={styles.checking}>
             <ActivityIndicator color={Palette.text} />
             <Txt variant="small" color={Palette.textDim}>
-              Davet kontrol ediliyor…
+              {dict.duo.checkingInvite}
             </Txt>
           </View>
         ) : null}
@@ -213,17 +216,17 @@ export default function JoinFocusRoom() {
                 <DuoAvatar level={invite.host.level} size={60} tone="light" />
                 <View style={styles.flex}>
                   <Txt variant="bodyStrong" style={styles.bold} numberOfLines={1}>
-                    {`${invite.host.name} seni çağırıyor`}
+                    {fmt(dict.duo.callingYou, { name: invite.host.name })}
                   </Txt>
                   <Txt variant="small" color={Palette.textDim} numberOfLines={1}>
                     {invite.host.levelTitle
-                      ? `Seviye ${invite.host.level} · ${invite.host.levelTitle}`
-                      : `Seviye ${invite.host.level}`}
+                      ? `${fmt(dict.profile.levelPrefix, { n: invite.host.level })} · ${invite.host.levelTitle}`
+                      : fmt(dict.profile.levelPrefix, { n: invite.host.level })}
                   </Txt>
                 </View>
                 <View style={styles.readyBadge}>
                   <Txt variant="tiny" color="#047857" style={styles.bold}>
-                    HAZIR
+                    {dict.duo.readyBadge}
                   </Txt>
                 </View>
               </View>
@@ -233,7 +236,7 @@ export default function JoinFocusRoom() {
               <PlanRow
                 icon="book-outline"
                 title={invite.plan.title}
-                subtitle={labels ?? 'Aynı planı aynı anda çalışacaksınız'}
+                subtitle={labels ?? dict.duo.samePlanSub}
               />
               <PlanRow icon="timer-outline" title={details.sessions} subtitle={details.breaks} />
 
@@ -242,7 +245,7 @@ export default function JoinFocusRoom() {
                   <Ionicons name="hourglass-outline" size={18} color={DUO_ORANGE_DEEP} />
                 </View>
                 <Txt variant="smallStrong" color={Palette.textDim} style={styles.flex}>
-                  Toplam çalışma süresi
+                  {dict.plan.totalWorkTime}
                 </Txt>
                 <Txt style={styles.totalValue}>{details.total}</Txt>
               </View>
@@ -258,8 +261,7 @@ export default function JoinFocusRoom() {
             <View style={styles.note}>
               <Ionicons name="information-circle-outline" size={18} color={DUO_ORANGE_DEEP} style={styles.noteIcon} />
               <Txt variant="small" color="#4A4870" style={styles.shrink}>
-                Herkes kendi sayacını tutar. Molaya çıkarsan arkadaşının sayacı durmaz. Arkadaşın yalnızca adını,
-                seviyeni ve odak durumunu görür.
+                {dict.duo.infoNote}
               </Txt>
             </View>
           </>
@@ -268,7 +270,7 @@ export default function JoinFocusRoom() {
 
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, Space.lg) }]}>
         <NeonButton
-          label={joining ? 'Katılınıyor…' : 'Katıl ve başla'}
+          label={joining ? dict.duo.joiningBtn : dict.duo.joinAndStartBtn}
           color={Accent}
           size="lg"
           full
@@ -277,7 +279,7 @@ export default function JoinFocusRoom() {
         />
         <PressScale onPress={goBack} scaleTo={0.95} hitSlop={6}>
           <Txt variant="smallStrong" color={Palette.textDim} style={styles.cancel}>
-            Vazgeç
+            {dict.common.cancel}
           </Txt>
         </PressScale>
       </View>

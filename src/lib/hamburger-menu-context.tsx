@@ -2,6 +2,7 @@ import { usePathname, useRouter } from 'expo-router';
 import { createContext, useCallback, useContext, useMemo, useState } from 'react';
 
 import { HamburgerMenu, type HamburgerMenuItem } from '@/components/hamburger-menu';
+import { useI18n } from '@/i18n';
 import { getExamTrack, isExamYearStudent } from '@/lib/mock-exams';
 import { isNoExamStudent } from '@/lib/student-mode';
 
@@ -20,6 +21,7 @@ export function HamburgerMenuProvider({ children }: { children: React.ReactNode 
   const router = useRouter();
   const pathname = usePathname();
   const student = useStudent();
+  const { dict } = useI18n();
   const { signOut } = useSession();
 
   const open = useCallback(() => setVisible(true), []);
@@ -39,23 +41,27 @@ export function HamburgerMenuProvider({ children }: { children: React.ReactNode 
         : [
             {
               icon: 'book-outline' as const,
-              label: 'Derslerim',
+              label: dict.menu.subjects,
               selected: pathname?.startsWith('/subjects'),
               onPress: () => router.push('/subjects'),
             },
           ]),
       {
         icon: 'calendar-number-outline',
-        label: 'Çalışma Planım',
+        label: dict.menu.studyPlan,
         selected: pathname?.startsWith('/student/study-plan') || pathname?.startsWith('/study-plan'),
         onPress: () => router.push('/student/study-plan'),
       },
-      {
-        icon: 'checkmark-done-outline',
-        label: 'Ödevlerim',
-        selected: pathname?.startsWith('/student/tasks'),
-        onPress: () => router.push('/student/tasks'),
-      },
+      ...(noExam
+        ? []
+        : [
+            {
+              icon: 'checkmark-done-outline' as const,
+              label: dict.menu.tasks,
+              selected: pathname?.startsWith('/student/tasks'),
+              onPress: () => router.push('/student/tasks'),
+            },
+          ]),
       ...(isExamYear
         ? [
             {
@@ -68,53 +74,53 @@ export function HamburgerMenuProvider({ children }: { children: React.ReactNode 
         : []),
       {
         icon: 'notifications-outline',
-        label: 'Bildirimler',
+        label: dict.menu.notifications,
         selected: pathname?.startsWith('/notifications'),
         onPress: () => router.push('/notifications'),
       },
       {
         icon: 'stats-chart-outline',
-        label: 'Raporlar & İstatistikler',
-        selected: pathname?.startsWith('/stats'),
-        onPress: () => router.push('/stats'),
+        label: dict.menu.reports,
+        selected: pathname?.startsWith('/stats') || pathname?.startsWith('/student/stats'),
+        onPress: () => router.push(noExam ? '/student/stats' : '/stats'),
       },
       ...(noExam
         ? []
         : [
             {
               icon: 'calendar-outline' as const,
-              label: 'Özel Derslerim',
+              label: dict.menu.lessons,
               selected: pathname?.startsWith('/lessons'),
               onPress: () => router.push('/lessons'),
             },
           ]),
       {
         icon: 'settings-outline',
-        label: 'Ayarlar',
+        label: dict.menu.settings,
         selected: pathname?.startsWith('/settings'),
         onPress: () => router.push('/settings'),
       },
     ],
-    [pathname, router, isLgs, isExamYear, noExam]
+    [pathname, router, isLgs, isExamYear, noExam, dict]
   );
 
   const footerItems: HamburgerMenuItem[] = useMemo(
     () => [
       {
         icon: 'help-circle-outline',
-        label: 'Yardım & Destek',
+        label: dict.menu.help,
         selected: pathname?.startsWith('/help'),
         onPress: () => router.push('/help'),
       },
       {
         icon: 'log-out-outline',
-        label: 'Çıkış Yap',
+        label: dict.menu.logout,
         onPress: () => {
           signOut().then(() => router.replace('/login'));
         },
       },
     ],
-    [pathname, router, signOut]
+    [pathname, router, signOut, dict]
   );
 
   return (
@@ -124,7 +130,7 @@ export function HamburgerMenuProvider({ children }: { children: React.ReactNode 
         visible={visible}
         onClose={close}
         title={student.nickname ?? student.name}
-        subtitle="Menü"
+        subtitle={dict.menu.subtitle}
         items={mainItems}
         footerItems={footerItems}
       />

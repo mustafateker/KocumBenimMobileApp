@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 
+import { useI18n } from '@/i18n';
 import { Accent, Border, DetailAccent, Elevation, Palette, Radius, Space } from '@/theme/tokens';
 
 import { GhostButton, NeonButton } from './button';
@@ -31,7 +32,7 @@ export function RewardChoiceModal({
   icon,
   title,
   message,
-  proLabel = "Koçum Pro'ya Geç",
+  proLabel,
   adLabel,
   canWatchAd,
   adLoading = false,
@@ -40,6 +41,8 @@ export function RewardChoiceModal({
   onWatchAd,
   onCancel,
 }: RewardChoiceModalProps) {
+  const { dict } = useI18n();
+  const resolvedProLabel = proLabel ?? dict.profile.upgradePro;
   const handleDismiss = () => {
     if (adLoading) return;
     onCancel();
@@ -82,7 +85,7 @@ export function RewardChoiceModal({
           <View style={styles.actions}>
             {canWatchAd ? (
               <NeonButton
-                label={adLoading ? 'Reklam Yükleniyor...' : adLabel}
+                label={adLoading ? dict.errors.loadingAd : adLabel}
                 icon={adLoading ? 'hourglass-outline' : 'play-circle-outline'}
                 color={DetailAccent}
                 onPress={onWatchAd}
@@ -91,7 +94,7 @@ export function RewardChoiceModal({
               />
             ) : null}
             <NeonButton
-              label={proLabel}
+              label={resolvedProLabel}
               icon="sparkles"
               color={Accent}
               onPress={onUpgradePro}
@@ -99,7 +102,7 @@ export function RewardChoiceModal({
               full
             />
             <GhostButton
-              label="Vazgeç"
+              label={dict.common.cancel}
               onPress={handleDismiss}
               disabled={adLoading}
               full

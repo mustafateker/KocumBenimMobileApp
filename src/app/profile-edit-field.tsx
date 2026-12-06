@@ -9,6 +9,7 @@ import { PressScale } from '@/components/button';
 import { Txt } from '@/components/ui';
 import { DAILY_HOURS, STEP_META } from '@/features/onboarding/data';
 import {
+  CoachTonePicker,
   GradeGridPicker,
   GridOptionList,
   OnboardingCardShadow,
@@ -16,6 +17,7 @@ import {
   OnboardingPrimaryButton,
   StepHeader,
 } from '@/features/onboarding/parts';
+import { useI18n } from '@/i18n';
 import { ProfileAnswerInput } from '@/features/onboarding/profile-answer-input';
 import {
   EDITABLE_FIELD_LABEL,
@@ -33,6 +35,13 @@ import { trackEvent } from '@/lib/analytics';
 import { patchMe } from '@/lib/api';
 import { useErrorDialog } from '@/lib/error-dialog';
 import { useSession } from '@/lib/session';
+import {
+  FOCUS_PURPOSE_OPTIONS,
+  formatFocusGoal,
+  isNoExamStudent,
+  parseFocusGoal,
+  type CoachTone,
+} from '@/lib/student-mode';
 import type { Student } from '@/lib/types';
 import { OnboardingPalette, Space } from '@/theme/tokens';
 
@@ -53,6 +62,7 @@ export default function ProfileEditFieldScreen() {
 
 function ProfileEditFieldContent({ student, field }: { student: Student; field: EditableField }) {
   const router = useRouter();
+  const { dict } = useI18n();
   const insets = useSafeAreaInsets();
   const { setUser } = useSession();
   const { showError, showMessage } = useErrorDialog();
@@ -99,7 +109,7 @@ function ProfileEditFieldContent({ student, field }: { student: Student; field: 
       // Sunucu alanı tanımıyorsa (eski sürüm) değişiklik sessizce kaybolmasın.
       if (!isPatchApplied(patch, updated)) {
         if (isMountedRef.current) setSaving(false);
-        showMessage('Bilgin kaydedilemedi', 'Sunucu bu bilgiyi şu an kaydedemiyor. Biraz sonra tekrar dene.');
+        showMessage(dict.errors.saveFailedTitle, dict.errors.serverMessage);
         return;
       }
       setUser(updated);
@@ -120,7 +130,23 @@ function ProfileEditFieldContent({ student, field }: { student: Student; field: 
           </View>
         </PressScale>
         <Txt variant="bodyStrong" color={OnboardingPalette.text} center numberOfLines={1} style={styles.topTitle}>
-          {EDITABLE_FIELD_LABEL[field]}
+          {field === 'name'
+            ? dict.profile.fieldName
+            : field === 'grade'
+              ? dict.profile.fieldMode
+              : field === 'goal'
+                ? dict.profile.focusPurposeTitle
+                : field === 'coachTone'
+                  ? dict.profile.coachToneTitle
+                  : field === 'dailyHours'
+                    ? dict.profile.dailyGoalTitle
+                    : field === 'commitmentDuration'
+                      ? dict.profile.fieldCommitment
+                      : field === 'disciplineMeaning'
+                        ? dict.profile.fieldDiscipline
+                        : field === 'motivation'
+                          ? dict.profile.fieldMotivation
+                          : EDITABLE_FIELD_LABEL[field]}
         </Txt>
         <View style={styles.backSpacer} />
       </View>
@@ -132,24 +158,69 @@ function ProfileEditFieldContent({ student, field }: { student: Student; field: 
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <StepHeader color={meta.color} title={meta.title} subtitle={meta.subtitle} mood={meta.mood} />
+        <StepHeader
+          color={meta.color}
+          title={
+            field === 'name'
+              ? dict.onboarding.nameTitle
+              : field === 'grade'
+                ? dict.onboarding.gradeTitle
+                : field === 'dailyHours'
+                  ? dict.onboarding.dailyHoursTitle
+                  : field === 'coachTone'
+                    ? dict.onboarding.coachToneTitle
+                    : field === 'goal'
+                      ? isNoExamStudent(student.grade)
+                        ? dict.onboarding.focusPurposeTitle
+                        : dict.onboarding.goalTitle
+                      : field === 'disciplineMeaning'
+                        ? dict.onboarding.disciplineTitle
+                        : field === 'commitmentDuration'
+                          ? dict.onboarding.commitmentTitle
+                          : field === 'motivation'
+                            ? dict.onboarding.motivationTitle
+                            : meta.title
+          }
+          subtitle={
+            field === 'name'
+              ? dict.onboarding.nameSubtitle
+              : field === 'grade'
+                ? dict.onboarding.gradeSubtitle
+                : field === 'dailyHours'
+                  ? dict.onboarding.dailyHoursSubtitle
+                  : field === 'coachTone'
+                    ? dict.onboarding.coachToneSubtitle
+                    : field === 'goal'
+                      ? isNoExamStudent(student.grade)
+                        ? dict.onboarding.focusPurposeSubtitle
+                        : dict.onboarding.goalSubtitle
+                      : field === 'disciplineMeaning'
+                        ? dict.onboarding.disciplineSubtitle
+                        : field === 'commitmentDuration'
+                          ? dict.onboarding.commitmentSubtitle
+                          : field === 'motivation'
+                            ? dict.onboarding.motivationSubtitle
+                            : meta.subtitle
+          }
+          mood={meta.mood}
+        />
 
         <View style={styles.body}>
           {field === 'name' ? (
             <>
               <OnboardingInput
-                label="Adın"
+                label={dict.onboarding.firstNameLabel}
                 value={draft.firstName}
                 onChangeText={(v) => edit('firstName', v)}
-                placeholder="Adını yaz"
+                placeholder={dict.onboarding.firstNamePlaceholder}
                 autoCapitalize="words"
                 maxLength={60}
               />
               <OnboardingInput
-                label="Soyadın"
+                label={dict.onboarding.lastNameLabel}
                 value={draft.lastName}
                 onChangeText={(v) => edit('lastName', v)}
-                placeholder="Soyadını yaz"
+                placeholder={dict.onboarding.lastNamePlaceholder}
                 autoCapitalize="words"
                 maxLength={60}
               />
@@ -163,7 +234,7 @@ function ProfileEditFieldContent({ student, field }: { student: Student; field: 
                 <View style={styles.note}>
                   <Ionicons name="information-circle" size={18} color={OnboardingPalette.accent} />
                   <Txt variant="small" color={OnboardingPalette.textDim} style={styles.flex}>
-                    Kaydedince derslerin, konuların ve denemelerin yeni sınıfına göre güncellenir.
+                    {dict.onboarding.gradeChangedNote}
                   </Txt>
                 </View>
               ) : null}
@@ -171,10 +242,76 @@ function ProfileEditFieldContent({ student, field }: { student: Student; field: 
           ) : null}
 
           {field === 'dailyHours' ? (
-            <GridOptionList options={DAILY_HOURS} value={draft.dailyHours} onSelect={(v) => edit('dailyHours', v)} />
+            (() => {
+              const dhIdx = DAILY_HOURS.indexOf(draft.dailyHours);
+              const displayHour = dhIdx >= 0 ? dict.onboarding.dailyHourOptions[dhIdx] : draft.dailyHours;
+              return (
+                <GridOptionList
+                  options={[...dict.onboarding.dailyHourOptions]}
+                  value={displayHour}
+                  onSelect={(picked) => {
+                    const idx = dict.onboarding.dailyHourOptions.indexOf(picked);
+                    edit('dailyHours', idx >= 0 ? DAILY_HOURS[idx] : picked);
+                  }}
+                />
+              );
+            })()
           ) : null}
 
-          {isAnswerKey(field) ? (
+          {field === 'coachTone' ? (
+            <CoachTonePicker
+              options={[
+                {
+                  value: 'supportive',
+                  label: dict.onboarding.toneSupportiveTitle,
+                  description: dict.onboarding.toneSupportiveDesc,
+                  icon: 'heart-outline',
+                },
+                {
+                  value: 'disciplined',
+                  label: dict.onboarding.toneDisciplinedTitle,
+                  description: dict.onboarding.toneDisciplinedDesc,
+                  icon: 'flash-outline',
+                },
+                {
+                  value: 'concise',
+                  label: dict.onboarding.toneConciseTitle,
+                  description: dict.onboarding.toneConciseDesc,
+                  icon: 'checkmark-done-outline',
+                },
+              ]}
+              value={draft.coachTone}
+              onSelect={(v) => edit('coachTone', v as CoachTone)}
+            />
+          ) : null}
+
+          {field === 'goal' && isNoExamStudent(student.grade) ? (
+            (() => {
+              const parsed = parseFocusGoal(draft.goal);
+              const pIdx = FOCUS_PURPOSE_OPTIONS.indexOf(parsed.purpose as (typeof FOCUS_PURPOSE_OPTIONS)[number]);
+              const displayPurpose = pIdx >= 0 ? dict.onboarding.purposes[pIdx] : parsed.purpose;
+              return (
+                <>
+                  <GridOptionList
+                    options={[...dict.onboarding.purposes]}
+                    value={displayPurpose}
+                    onSelect={(picked) => {
+                      const idx = dict.onboarding.purposes.indexOf(picked);
+                      const canonical = idx >= 0 ? FOCUS_PURPOSE_OPTIONS[idx] : picked;
+                      edit('goal', formatFocusGoal(canonical, parsed.customArea));
+                    }}
+                  />
+                  <OnboardingInput
+                    label={dict.onboarding.focusAreaOptionalLabel}
+                    value={parsed.customArea}
+                    onChangeText={(area) => edit('goal', formatFocusGoal(parsed.purpose || 'Diğer (Kendim Yazayım)', area))}
+                    placeholder={dict.onboarding.focusAreaPlaceholder}
+                    maxLength={120}
+                  />
+                </>
+              );
+            })()
+          ) : isAnswerKey(field) ? (
             <ProfileAnswerInput step={field} draft={draft} onChange={(patch) => setEdits((e) => ({ ...e, ...patch }))} color={meta.color} />
           ) : null}
         </View>
@@ -182,13 +319,13 @@ function ProfileEditFieldContent({ student, field }: { student: Student; field: 
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + Space.md }]}>
         <OnboardingPrimaryButton
-          label={saving ? 'Kaydediliyor…' : 'Kaydet'}
+          label={saving ? dict.common.saving : dict.common.save}
           disabled={!valid || saving}
           onPress={save}
         />
         <PressScale onPress={close} hitSlop={8} style={styles.cancelBtn} disabled={saving}>
           <Txt variant="smallStrong" color={OnboardingPalette.textDim} center>
-            Vazgeç
+            {dict.common.cancel}
           </Txt>
         </PressScale>
       </View>

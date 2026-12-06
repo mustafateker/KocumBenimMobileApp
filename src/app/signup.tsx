@@ -9,6 +9,7 @@ import { Mascot } from '@/components/mascot';
 import { ScreenBackground } from '@/components/screen';
 import { SocialAuthButtons } from '@/components/social-auth-buttons';
 import { TextField, Txt } from '@/components/ui';
+import { getActiveLocale, getDict, useI18n } from '@/i18n';
 import { ApiError } from '@/lib/api-client';
 import { useErrorDialog } from '@/lib/error-dialog';
 import { STUDENT_SELF_SIGNUP_ENABLED } from '@/lib/feature-flags';
@@ -28,6 +29,7 @@ export default function SignUp() {
 function SignUpForm() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { dict } = useI18n();
   const { signUp, signInWithGoogle, signInWithApple } = useSession();
   const { showMessage, showError } = useErrorDialog();
 
@@ -48,16 +50,16 @@ function SignUpForm() {
       router.replace('/');
     } catch (err: any) {
       if (err instanceof ApiError && err.code === 'FORBIDDEN_ROLE') {
-        showMessage('Öğrenci Hesabı Gerekli', err.message);
+        const e = getDict(getActiveLocale()).errors;
+        showMessage(e.signupFailedTitle, getActiveLocale() === 'tr' ? err.message : e.genericMessage);
       } else if (err?.code === '10' || err?.code === 'DEVELOPER_ERROR') {
+        const e = getDict(getActiveLocale()).errors;
         const runningSha1 = await getRunningApkSha1();
-        const shaNote = runningSha1 ? `\n\nEksik SHA-1: ${runningSha1}` : '';
-        showMessage(
-          'Google İmzası Tanımsız',
-          `Bu uygulamanın SHA-1 sertifika parmak izi Firebase Console / Google Cloud kimlik bilgilerine eklenmemiş (Kod: DEVELOPER_ERROR 10).${shaNote}`
-        );
+        const shaNote = runningSha1 ? `\n\nSHA-1: ${runningSha1}` : '';
+        showMessage(e.configTitle, `${e.genericMessage} (DEVELOPER_ERROR 10)${shaNote}`);
       } else if (err?.code === '7' || err?.code === 'NETWORK_ERROR') {
-        showMessage('Bağlantı Hatası', 'Google Play Services ağ bağlantısı kuramadı. Lütfen internet bağlantınızı kontrol edin.');
+        const e = getDict(getActiveLocale()).errors;
+        showMessage(e.networkTitle, e.networkMessage);
       } else {
         showError(err, { title: 'Google ile kayıt olunamadı', code: 'GOOGLE_SIGNUP' });
       }
@@ -76,7 +78,8 @@ function SignUpForm() {
       router.replace('/');
     } catch (err) {
       if (err instanceof ApiError && err.code === 'FORBIDDEN_ROLE') {
-        showMessage('Öğrenci Hesabı Gerekli', err.message);
+        const e = getDict(getActiveLocale()).errors;
+        showMessage(e.signupFailedTitle, getActiveLocale() === 'tr' ? err.message : e.genericMessage);
       } else {
         showError(err, { title: 'Apple ile kayıt olunamadı', code: 'APPLE_SIGNUP' });
       }
@@ -88,19 +91,20 @@ function SignUpForm() {
   const submit = useCallback(async () => {
     if (submitting) return;
 
+    const e = getDict(getActiveLocale()).errors;
     if (!EMAIL_RE.test(email.trim())) {
       setInvalidField('email');
-      showMessage('Geçersiz e-posta', 'Geçerli bir e-posta adresi gir.');
+      showMessage(e.invalidEmailTitle, e.invalidEmailMsg);
       return;
     }
     if (password.length < 4) {
       setInvalidField('password');
-      showMessage('Parola çok kısa', 'Parola en az 4 karakter olmalı.');
+      showMessage(e.shortPasswordTitle, e.shortPasswordMsg);
       return;
     }
     if (password !== confirm) {
       setInvalidField('confirm');
-      showMessage('Parolalar eşleşmiyor', 'Parola ve parola tekrarı aynı olmalı.');
+      showMessage(e.passwordMismatchTitle, e.passwordMismatchMsg);
       return;
     }
 
@@ -112,7 +116,7 @@ function SignUpForm() {
     } catch (err) {
       if (err instanceof ApiError && err.code === 'CONFLICT') {
         setInvalidField('email');
-        showMessage('Kayıt olunamadı', 'Bu e-posta ile zaten bir hesap var.');
+        showMessage(e.signupFailedTitle, e.duplicateEmailMsg);
       } else {
         showError(err, { title: 'Kayıt olunamadı', code: 'SIGNUP' });
       }
@@ -142,22 +146,22 @@ function SignUpForm() {
         <View style={styles.brand}>
           <Mascot width={144} mood="cheer" />
           <Txt variant="hero" color={OnboardingPalette.text} center>
-            Hesap Oluştur
+            {dict.auth.createAccountTitle}
           </Txt>
           <Txt variant="small" color={OnboardingPalette.textDim} center>
-            Birkaç adımda seni tanıyalım, sonra yolculuğa başlayalım.
+            {dict.auth.createAccountSub}
           </Txt>
         </View>
 
         <View style={styles.form}>
-          <Field label="E-posta">
+          <Field label={dict.auth.emailLabel}>
             <TextField
               value={email}
               onChangeText={(v) => {
                 setEmail(v);
                 setInvalidField(null);
               }}
-              placeholder="ornek@eposta.com"
+              placeholder={dict.auth.emailPlaceholder}
               keyboardType="email-address"
               autoComplete="email"
               error={invalidField === 'email'}
@@ -165,14 +169,14 @@ function SignUpForm() {
             />
           </Field>
 
-          <Field label="Parola">
+          <Field label={dict.auth.passwordLabel}>
             <TextField
               value={password}
               onChangeText={(v) => {
                 setPassword(v);
                 setInvalidField(null);
               }}
-              placeholder="En az 4 karakter"
+              placeholder={dict.auth.passwordMinHint}
               secureTextEntry
               autoComplete="password-new"
               error={invalidField === 'password' || invalidField === 'confirm'}
@@ -180,14 +184,14 @@ function SignUpForm() {
             />
           </Field>
 
-          <Field label="Parola (tekrar)">
+          <Field label={dict.auth.passwordConfirmLabel}>
             <TextField
               value={confirm}
               onChangeText={(v) => {
                 setConfirm(v);
                 setInvalidField(null);
               }}
-              placeholder="Parolanı tekrar gir"
+              placeholder={dict.auth.passwordConfirmPlaceholder}
               secureTextEntry
               autoComplete="password-new"
               error={invalidField === 'confirm'}
@@ -196,7 +200,7 @@ function SignUpForm() {
           </Field>
 
           <NeonButton
-            label={submitting ? 'Kaydediliyor…' : 'Kayıt Ol'}
+            label={submitting ? dict.common.saving : dict.auth.signUpBtn}
             icon="arrow-forward"
             color={OnboardingPalette.accent}
             size="lg"
@@ -216,34 +220,16 @@ function SignUpForm() {
 
           <View style={styles.legalNotice}>
             <Txt variant="tiny" color={OnboardingPalette.textFaint} center>
-              Kayıt olarak{' '}
-              <Txt
-                variant="tiny"
-                color={OnboardingPalette.accent}
-                weight="semibold"
-                onPress={() => router.push('/terms')}
-              >
-                Kullanım Şartları
-              </Txt>
-              {' '}ve{' '}
-              <Txt
-                variant="tiny"
-                color={OnboardingPalette.accent}
-                weight="semibold"
-                onPress={() => router.push('/privacy-policy')}
-              >
-                Gizlilik Politikası
-              </Txt>
-              &apos;nı kabul etmiş olursun.
+              {dict.auth.legalNotice}
             </Txt>
           </View>
         </View>
 
         <PressScale onPress={() => router.replace('/login')}>
           <Txt variant="small" color={OnboardingPalette.textDim} center>
-            Zaten hesabın var mı?{' '}
+            {dict.auth.haveAccount}{' '}
             <Txt variant="smallStrong" color={OnboardingPalette.accent}>
-              Giriş yap
+              {dict.auth.signInLink}
             </Txt>
           </Txt>
         </PressScale>

@@ -10,6 +10,7 @@ import Svg, { Path } from 'react-native-svg';
 
 import { PressScale } from '@/components/button';
 import { Txt } from '@/components/ui';
+import { useI18n } from '@/i18n';
 import { Border, Font, OnboardingPalette, Palette, Radius, Space } from '@/theme/tokens';
 
 type SocialAuthButtonsProps = {
@@ -57,8 +58,10 @@ export function SocialAuthButtons({
   onApplePress,
   onGooglePress,
 }: SocialAuthButtonsProps) {
+  const { dict } = useI18n();
   const isApple = Platform.OS === 'ios';
-  const actionLabel = mode === 'login' ? 'Giriş Yap' : 'Kayıt Ol';
+  const appleLabel = mode === 'login' ? dict.auth.appleSignIn : dict.auth.appleSignUp;
+  const googleLabel = mode === 'login' ? dict.auth.googleSignIn : dict.auth.googleSignUp;
 
   return (
     <View style={styles.container}>
@@ -66,7 +69,7 @@ export function SocialAuthButtons({
       <View style={styles.dividerRow}>
         <View style={styles.dividerLine} />
         <Txt variant="tiny" color={OnboardingPalette.textFaint} style={styles.dividerText}>
-          veya
+          {dict.auth.orDivider}
         </Txt>
         <View style={styles.dividerLine} />
       </View>
@@ -85,7 +88,7 @@ export function SocialAuthButtons({
             ) : (
               <View style={styles.buttonInner}>
                 <Ionicons name="logo-apple" size={20} color="#FFFFFF" style={styles.iconOffset} />
-                <Txt style={styles.appleText}>{`Apple ile ${actionLabel}`}</Txt>
+                <Txt style={styles.appleText}>{appleLabel}</Txt>
               </View>
             )}
           </PressScale>
@@ -103,7 +106,7 @@ export function SocialAuthButtons({
           ) : (
             <View style={styles.buttonInner}>
               <GoogleIcon size={19} />
-              <Txt style={styles.googleText}>{`Google ile ${actionLabel}`}</Txt>
+              <Txt style={styles.googleText}>{googleLabel}</Txt>
             </View>
           )}
         </PressScale>

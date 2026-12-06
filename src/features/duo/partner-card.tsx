@@ -5,8 +5,9 @@ import Animated, { FadeInDown, FadeOutUp } from 'react-native-reanimated';
 
 import { PressScale } from '@/components/button';
 import { Txt } from '@/components/ui';
-import { REACTIONS, ROOM_CODE_LENGTH, memberStatus, type MemberStatusKey } from '@/features/duo/room';
+import { ROOM_CODE_LENGTH, getReactions, memberStatus, type MemberStatusKey } from '@/features/duo/room';
 import type { RoomToast, RoomToastKind } from '@/features/duo/use-focus-room';
+import { useI18n } from '@/i18n';
 import { getCharacterForLevel } from '@/lib/gamification';
 import type { FocusRoom, FocusRoomReactionKind } from '@/lib/types';
 import { Font, OnColor, Palette, pillRadius } from '@/theme/tokens';
@@ -100,13 +101,14 @@ export function CodeBoxes({
   focused?: boolean;
   error?: boolean;
 }) {
+  const { dict } = useI18n();
   const chars = Array.from({ length: ROOM_CODE_LENGTH }, (_, i) => code[i] ?? '');
   const active = focused ? Math.min(code.length, ROOM_CODE_LENGTH - 1) : -1;
   return (
     <View
       style={[styles.codeRow, variant === 'input' && styles.codeRowInput]}
       accessible
-      accessibilityLabel={code ? `Davet kodu ${code.split('').join(' ')}` : 'Davet kodu'}
+      accessibilityLabel={code ? `${dict.duo.yourInviteCode} ${code.split('').join(' ')}` : dict.duo.yourInviteCode}
     >
       {chars.map((ch, i) => (
         <View
@@ -126,6 +128,7 @@ export function CodeBoxes({
 
 /** Odak ekranının üstünde: iki karakter ve "Beraber Odak". */
 export function RoomHeaderPill({ myLevel, partnerLevel }: { myLevel: number; partnerLevel: number | null }) {
+  const { dict } = useI18n();
   return (
     <View style={styles.headerPill}>
       <View style={styles.headerAvatars}>
@@ -139,7 +142,7 @@ export function RoomHeaderPill({ myLevel, partnerLevel }: { myLevel: number; par
         )}
       </View>
       <Txt variant="smallStrong" color={OnColor} style={styles.bold}>
-        Beraber Odak
+        {dict.duo.title}
       </Txt>
     </View>
   );
@@ -157,9 +160,11 @@ export function ReactionRow({
   lastSent: FocusRoomReactionKind | null;
   tone?: 'dark' | 'light';
 }) {
+  useI18n();
+  const reactions = getReactions();
   return (
     <View style={styles.reactionRow}>
-      {REACTIONS.map((r) => {
+      {reactions.map((r) => {
         const primary = r.kind === 'keepGoing';
         const sent = lastSent === r.kind;
         const textColor = primary ? Palette.text : tone === 'dark' ? OnColor : Palette.text;
@@ -170,7 +175,7 @@ export function ReactionRow({
             disabled={cooldown}
             scaleTo={0.94}
             style={primary ? styles.reactionPrimaryWrap : styles.reactionWrap}
-            accessibilityLabel={sent ? `${r.label} gönderildi` : `${r.label} gönder`}
+            accessibilityLabel={r.label}
           >
             <View
               style={[styles.reaction, tone === 'light' && styles.reactionLight, primary && styles.reactionPrimary]}
@@ -228,6 +233,7 @@ export function PartnerCard({
   cooldown: boolean;
   lastSent: FocusRoomReactionKind | null;
 }) {
+  const { dict } = useI18n();
   const partner = room?.partner ?? null;
   const status = memberStatus(partner, room?.plan, { meDone });
   const tone = STATUS_TONE[status.key];
@@ -244,7 +250,7 @@ export function PartnerCard({
         <View style={styles.cardText}>
           <View style={styles.cardTitleRow}>
             <Txt variant="bodyStrong" color={OnColor} numberOfLines={1} style={[styles.bold, styles.shrink]}>
-              {partner?.name ?? 'Arkadaşın'}
+              {partner?.name ?? dict.duo.friendFallback}
             </Txt>
             <Txt variant="smallStrong" color={tone.text} numberOfLines={1}>
               {status.title}

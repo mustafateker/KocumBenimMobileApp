@@ -3,9 +3,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
 const STORAGE_KEY_LAST_SHOWN = 'kocumbenim.ads.lastShownAt';
-export const AD_COOLDOWN_MS = 30 * 60 * 1000; // 30 dakika bekleme suresi (kullanici deneyimini korumak icin)
+export const AD_COOLDOWN_MS = 20 * 60 * 1000; // 20 dakika bekleme suresi (kullanici deneyimini korumak icin)
 
-export type AdPlacement = 'pomodoro_start' | 'pomodoro_exit' | 'stats_open' | 'questions_open';
+export type AdPlacement =
+  | 'pomodoro_start'
+  | 'pomodoro_exit'
+  | 'stats_open'
+  | 'questions_open'
+  | 'plan_save'
+  | 'mock_exam_save';
 
 let lastShownAtMemory: number | null = null;
 let isLoaded = false;
@@ -482,16 +488,19 @@ export async function resetAdCooldownForTesting(): Promise<void> {
  */
 export async function showInterstitialIfEligible(
   placement: AdPlacement,
-  isPro = false
+  isPro = false,
+  options?: { bypassCooldown?: boolean }
 ): Promise<boolean> {
   if (isPro || Platform.OS === 'web' || isShowing) {
     return false;
   }
 
-  // Cooldown kontrolu (30 dakika)
-  const inCooldown = await isAdCooldownActive();
-  if (inCooldown) {
-    return false;
+  // Cooldown kontrolu (20 dakika); manuel plan/deneme kaydi gibi aksiyonlarda atlanabilir
+  if (!options?.bypassCooldown) {
+    const inCooldown = await isAdCooldownActive();
+    if (inCooldown) {
+      return false;
+    }
   }
 
   await ensureAdsInitialized();

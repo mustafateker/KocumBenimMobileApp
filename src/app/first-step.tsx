@@ -7,9 +7,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PressScale } from '@/components/button';
 import { Mascot } from '@/components/mascot';
 import { Txt } from '@/components/ui';
+import { fmt, useI18n } from '@/i18n';
 import { firstStepPlan, focusXpFor } from '@/lib/activation';
 import { trackEvent } from '@/lib/analytics';
 import { useSession } from '@/lib/session';
+import { isNoExamStudent } from '@/lib/student-mode';
 import { OnboardingPalette, Palette, Space } from '@/theme/tokens';
 
 const DURATION_OPTIONS = [15, 25] as const;
@@ -21,6 +23,7 @@ const DURATION_OPTIONS = [15, 25] as const;
  */
 export default function FirstStep() {
   const router = useRouter();
+  const { dict } = useI18n();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { user } = useSession();
@@ -36,6 +39,7 @@ export default function FirstStep() {
   if (!user || user.role !== 'student') return <Redirect href="/" />;
 
   const firstName = user.nickname ?? user.name.split(' ')[0];
+  const noExam = isNoExamStudent(user.grade);
 
   const startFocus = () => {
     trackEvent('first_step_action', { surface: 'screen', action: 'focus', minutes, suggested: plan.minutes });
@@ -73,7 +77,7 @@ export default function FirstStep() {
         <View style={styles.doneChip}>
           <Ionicons name="checkmark" size={15} color={GreenText} />
           <Txt size={13} weight="bold" color={GreenText}>
-            Kurulum tamam
+            {dict.firstStep.setupDone}
           </Txt>
         </View>
 
@@ -81,16 +85,16 @@ export default function FirstStep() {
 
         <View style={styles.hello}>
           <Txt size={28} lineHeight={34} weight="black" letterSpacing={-0.5} center>
-            {`Hazırsın, ${firstName}!`}
+            {fmt(dict.firstStep.readyTitle, { name: firstName })}
           </Txt>
           <Txt size={15} lineHeight={22} weight="medium" color={Palette.textDim} center>
-            {plan.intro}
+            {noExam ? dict.firstStep.focusIntro : plan.intro}
           </Txt>
         </View>
 
         <View style={styles.card}>
           <Txt size={11} lineHeight={16} weight="bold" letterSpacing={0.8} color={Palette.textDim}>
-            SANA ÖNERİMİZ
+            {dict.firstStep.suggestedLabel}
           </Txt>
           <View style={styles.planRow}>
             <View style={styles.planIcon}>
@@ -98,15 +102,15 @@ export default function FirstStep() {
             </View>
             <View style={styles.flex}>
               <Txt size={17} lineHeight={22} weight="bold">
-                {plan.subject}
+                {noExam ? dict.firstStep.focusSessionTitle : plan.subject}
               </Txt>
               <Txt size={13} lineHeight={18} weight="medium" color={Palette.textDim}>
-                İlk odak oturumun
+                {dict.firstStep.firstSessionSub}
               </Txt>
             </View>
           </View>
           <Txt size={14} lineHeight={20} weight="medium" color={Palette.textDim}>
-            {"Bitince ilk XP'ni alırsın, serin başlar."}
+            {dict.firstStep.xpHint}
           </Txt>
           <View style={styles.chips}>
             <View style={styles.chip}>
@@ -118,22 +122,22 @@ export default function FirstStep() {
             <View style={styles.chip}>
               <Ionicons name="flame" size={13} color={OnboardingPalette.accent} />
               <Txt size={13} weight="bold" color={ChipText}>
-                Serinin 1. günü
+                {dict.firstStep.dayOneStreak}
               </Txt>
             </View>
           </View>
           <View style={styles.durationRow}>
             <Txt size={13} weight="semibold" color={Palette.textDim}>
-              Süre
+              {dict.firstStep.durationLabel}
             </Txt>
-            <View style={styles.segment} accessibilityRole="radiogroup" accessibilityLabel="Süre seç">
+            <View style={styles.segment} accessibilityRole="radiogroup" accessibilityLabel={dict.firstStep.durationLabel}>
               {DURATION_OPTIONS.map((m) => {
                 const selected = m === minutes;
                 return (
-                  <PressScale key={m} onPress={() => setMinutes(m)} scaleTo={0.96} accessibilityLabel={`${m} dakika`}>
+                  <PressScale key={m} onPress={() => setMinutes(m)} scaleTo={0.96} accessibilityLabel={`${m} ${dict.common.minShort}`}>
                     <View style={[styles.segmentItem, selected && styles.segmentItemActive]}>
                       <Txt size={14} weight={selected ? 'bold' : 'semibold'} color={selected ? '#FFFFFF' : Palette.text}>
-                        {`${m} dk`}
+                        {`${m} ${dict.common.minShort}`}
                       </Txt>
                     </View>
                   </PressScale>
@@ -144,26 +148,28 @@ export default function FirstStep() {
         </View>
 
         <View style={styles.actions}>
-          <PressScale onPress={startFocus} scaleTo={0.98} accessibilityLabel={`${minutes} dakika odağı başlat`}>
+          <PressScale onPress={startFocus} scaleTo={0.98} accessibilityLabel={fmt(dict.firstStep.startFocusBtn, { min: minutes })}>
             <View style={styles.primaryBtn}>
               <Ionicons name="play" size={18} color="#FFFFFF" />
               <Txt size={16} weight="bold" color="#FFFFFF">
-                {`${minutes} dk odağı başlat`}
+                {fmt(dict.firstStep.startFocusBtn, { min: minutes })}
               </Txt>
             </View>
           </PressScale>
-          <PressScale onPress={sendQuestion} scaleTo={0.98} accessibilityLabel="Takıldığın bir soruyu gönder">
-            <View style={styles.secondaryBtn}>
-              <Ionicons name="camera-outline" size={19} color={Palette.text} />
-              <Txt size={15} weight="semibold">
-                Takıldığın bir soruyu gönder
-              </Txt>
-            </View>
-          </PressScale>
-          <PressScale onPress={skip} scaleTo={0.98} accessibilityLabel="Şimdilik geç">
+          {!noExam ? (
+            <PressScale onPress={sendQuestion} scaleTo={0.98} accessibilityLabel={dict.firstStep.sendQuestionBtn}>
+              <View style={styles.secondaryBtn}>
+                <Ionicons name="camera-outline" size={19} color={Palette.text} />
+                <Txt size={15} weight="semibold">
+                  {dict.firstStep.sendQuestionBtn}
+                </Txt>
+              </View>
+            </PressScale>
+          ) : null}
+          <PressScale onPress={skip} scaleTo={0.98} accessibilityLabel={dict.firstStep.skipBtn}>
             <View style={styles.textBtn}>
               <Txt size={14} weight="semibold" color={Palette.textDim}>
-                Şimdilik geç
+                {dict.firstStep.skipBtn}
               </Txt>
             </View>
           </PressScale>

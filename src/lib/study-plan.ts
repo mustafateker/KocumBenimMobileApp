@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import { getActiveLocale, getDict } from '@/i18n';
 import { OnboardingPalette, Palette } from '@/theme/tokens';
 
 /**
@@ -190,10 +191,13 @@ export function addDaysToKey(key: string, days: number): string {
   return toDateKey(date);
 }
 
-/** "3 Aralık Perşembe" */
+/** "3 Aralık Perşembe" (localized) */
 export function formatPlanDate(key: string): string {
   const date = fromDateKey(key);
-  return `${date.getDate()} ${MONTH_NAMES[date.getMonth()]} ${WEEKDAY_NAMES[date.getDay()]}`;
+  const dict = getDict(getActiveLocale());
+  const monthName = dict.plan.months[date.getMonth()] ?? MONTH_NAMES[date.getMonth()];
+  const weekdayName = dict.plan.weekdays[date.getDay()] ?? WEEKDAY_NAMES[date.getDay()];
+  return `${date.getDate()} ${monthName} ${weekdayName}`;
 }
 
 /** Haftanın Pazartesi gününün anahtarı. */
@@ -246,20 +250,31 @@ export function planItemFocusMinutes(item: Pick<StudyPlanItem, 'exam' | 'duratio
 export function describePlanItemSessions(
   item: Pick<StudyPlanItem, 'exam' | 'durationMinutes' | 'sessions' | 'breakMinutes'>
 ): string {
+  const dict = getDict(getActiveLocale());
+  const minShort = dict.common.minShort;
   const minutes = planItemSessionMinutes(item);
-  if (minutes.length === 1) return `${minutes[0]} dk`;
+  if (minutes.length === 1) return `${minutes[0]} ${minShort}`;
   const same = minutes.every((m) => m === minutes[0]);
-  const work = same ? `${minutes.length} × ${minutes[0]} dk` : `${minutes.join(' + ')} dk`;
-  return `${work} · ${planItemBreakMinutes(item)} dk mola`;
+  const work = same ? `${minutes.length} × ${minutes[0]} ${minShort}` : `${minutes.join(' + ')} ${minShort}`;
+  return `${work} · ${planItemBreakMinutes(item)} ${minShort} ${dict.plan.breakLabel}`;
 }
 
 /** "2 sa 30 dk", "45 dk". */
 export function formatMinutes(total: number): string {
+  const { minShort, hourShort } = getDict(getActiveLocale()).common;
   const hours = Math.floor(total / 60);
   const minutes = Math.round(total % 60);
-  if (hours && minutes) return `${hours} sa ${minutes} dk`;
-  if (hours) return `${hours} sa`;
-  return `${minutes} dk`;
+  if (hours && minutes) return `${hours} ${hourShort} ${minutes} ${minShort}`;
+  if (hours) return `${hours} ${hourShort}`;
+  return `${minutes} ${minShort}`;
+}
+
+function localizedKindLabel(kind: PlanKind): string {
+  const dict = getDict(getActiveLocale());
+  if (kind === 'pomodoro' || kind === 'konu' || kind === 'soru' || kind === 'deneme') {
+    return dict.plan.kinds[kind];
+  }
+  return PLAN_KIND_LABEL[kind] ?? dict.plan.kinds.pomodoro;
 }
 
 export function planItemTitle(
@@ -267,15 +282,15 @@ export function planItemTitle(
 ): string {
   switch (item.kind) {
     case 'pomodoro':
-      return item.note?.trim() || 'Pomodoro Çalışması';
+      return item.note?.trim() || localizedKindLabel('pomodoro');
     case 'soru':
-      if (item.mixed) return item.subject ? `${item.subject} · Karma` : 'Karma Soru Çözümü';
-      return item.topic || item.subject || PLAN_KIND_LABEL.soru;
+      if (item.mixed) return item.subject ? `${item.subject} · ${localizedKindLabel('soru')}` : localizedKindLabel('soru');
+      return item.topic || item.subject || localizedKindLabel('soru');
     case 'deneme':
       if (item.exam && PLAN_EXAMS[item.exam]) return PLAN_EXAMS[item.exam].label;
-      return item.subject ? `${item.subject} Denemesi` : PLAN_KIND_LABEL.deneme;
+      return item.subject ? `${item.subject} · ${localizedKindLabel('deneme')}` : localizedKindLabel('deneme');
     default:
-      return item.topic || item.subject || PLAN_KIND_LABEL[item.kind] || 'Çalışma';
+      return item.topic || item.subject || localizedKindLabel(item.kind);
   }
 }
 
@@ -283,7 +298,7 @@ export function planItemTitle(
 export function planItemMeta(
   item: Pick<StudyPlanItem, 'kind' | 'subject' | 'topic'> & Partial<Pick<StudyPlanItem, 'mixed' | 'exam'>>
 ): string {
-  const label = PLAN_KIND_LABEL[item.kind] ?? 'Çalışma';
+  const label = localizedKindLabel(item.kind);
   const showSubject = item.subject && item.topic && !item.mixed && item.kind !== 'deneme';
   return showSubject ? `${label} · ${item.subject}` : label;
 }

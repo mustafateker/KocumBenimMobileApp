@@ -14,6 +14,7 @@ import { PressScale } from '@/components/button';
 import { Mascot, type MascotMood } from '@/components/mascot';
 import { Txt } from '@/components/ui';
 import { MEZUN_GRADE } from '@/features/onboarding/data';
+import { useI18n } from '@/i18n';
 import { NO_EXAM_GRADE } from '@/lib/student-mode';
 import {
   Font,
@@ -266,16 +267,24 @@ export function GradeGridPicker({
   value: string;
   onSelect: (grade: string) => void;
 }) {
-  const modeText = getGradeModeBadgeText(value);
+  const { locale, dict } = useI18n();
+  const modeText = !value
+    ? null
+    : locale === 'tr'
+      ? getGradeModeBadgeText(value)
+      : value === NO_EXAM_GRADE
+        ? dict.onboarding.gradeModePersonal
+        : dict.onboarding.gradeModeExam;
   const mezunSelected = value === MEZUN_GRADE;
   const noExamSelected = value === NO_EXAM_GRADE;
+  const groupTitles = [dict.onboarding.gradePrimary, dict.onboarding.gradeMiddle, dict.onboarding.gradeHigh];
 
   return (
     <View style={styles.gradeContainer}>
-      {GRADE_GROUPS.map((group) => (
+      {GRADE_GROUPS.map((group, gIdx) => (
         <View key={group.title} style={styles.gradeGroup}>
           <Txt variant="tiny" color={OnboardingPalette.textDim} style={styles.gradeGroupTitle}>
-            {group.title}
+            {groupTitles[gIdx] ?? group.title}
           </Txt>
           <View style={styles.gradeGridRow}>
             {group.items.map((item) => {
@@ -304,7 +313,7 @@ export function GradeGridPicker({
                       variant="tiny"
                       color={selected ? OnboardingPalette.accent : OnboardingPalette.textDim}
                     >
-                      Sınıf
+                      {dict.onboarding.gradeWord}
                     </Txt>
                   </View>
                 </PressScale>
@@ -316,7 +325,7 @@ export function GradeGridPicker({
 
       <View style={styles.gradeGroup}>
         <Txt variant="tiny" color={OnboardingPalette.textDim} style={styles.gradeGroupTitle}>
-          MEZUN · YKS
+          {dict.onboarding.gradeGradGroup}
         </Txt>
         <PressScale onPress={() => onSelect(MEZUN_GRADE)} scaleTo={0.98}>
           <View style={[styles.gradeCard, styles.mezunCard, mezunSelected && styles.cardSelected]}>
@@ -338,10 +347,10 @@ export function GradeGridPicker({
                 variant="bodyStrong"
                 color={mezunSelected ? OnboardingPalette.accent : OnboardingPalette.text}
               >
-                Mezun
+                {dict.onboarding.gradeGradTitle}
               </Txt>
               <Txt variant="tiny" color={OnboardingPalette.textDim}>
-                Liseyi bitirdim, YKS’ye hazırlanıyorum
+                {dict.onboarding.gradeGradSub}
               </Txt>
             </View>
           </View>
@@ -350,7 +359,7 @@ export function GradeGridPicker({
 
       <View style={styles.gradeGroup}>
         <Txt variant="tiny" color={OnboardingPalette.textDim} style={styles.gradeGroupTitle}>
-          KİŞİSEL ÇALIŞMA
+          {dict.onboarding.gradePersonalGroup}
         </Txt>
         <PressScale onPress={() => onSelect(NO_EXAM_GRADE)} scaleTo={0.98}>
           <View style={[styles.gradeCard, styles.mezunCard, noExamSelected && styles.cardSelected]}>
@@ -372,10 +381,10 @@ export function GradeGridPicker({
                 variant="bodyStrong"
                 color={noExamSelected ? OnboardingPalette.accent : OnboardingPalette.text}
               >
-                Bir Sınava Hazırlanmıyorum
+                {dict.onboarding.gradePersonalTitle}
               </Txt>
               <Txt variant="tiny" color={OnboardingPalette.textDim}>
-                Kendi çalışmalarımda pomodoro kullanacağım
+                {dict.onboarding.gradePersonalSub}
               </Txt>
             </View>
           </View>
@@ -1039,4 +1048,110 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
     marginLeft: 4,
   },
+  toneList: {
+    gap: Space.sm + 2,
+  },
+  toneCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space.md,
+    paddingHorizontal: Space.md + 2,
+    paddingVertical: Space.md,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: OnboardingPalette.border,
+    backgroundColor: OnboardingPalette.surface,
+    ...OnboardingCardShadow,
+  },
+  toneCardSelected: {
+    borderWidth: 2,
+    borderColor: OnboardingPalette.borderSelected,
+    backgroundColor: OnboardingPalette.surfaceSelected,
+  },
+  toneIconWrap: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: OnboardingPalette.bg,
+  },
+  toneIconWrapSelected: {
+    backgroundColor: OnboardingPalette.accent + '20',
+  },
+  toneTextWrap: {
+    flex: 1,
+    gap: 3,
+  },
+  toneTitle: {
+    fontFamily: Font.bold,
+    fontSize: 15,
+    lineHeight: 20,
+    color: OnboardingPalette.text,
+  },
+  toneDesc: {
+    fontFamily: Font.medium,
+    fontSize: 13,
+    lineHeight: 18,
+    color: OnboardingPalette.textDim,
+  },
+  toneRadio: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: OnboardingPalette.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  toneRadioSelected: {
+    borderColor: OnboardingPalette.accent,
+    backgroundColor: OnboardingPalette.accent,
+  },
 });
+
+export type CoachToneItem = {
+  value: string;
+  label: string;
+  description: string;
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+};
+
+/** Tam genişlikte, hizalı, tek sütunlu koçluk tonu seçici kartları. */
+export function CoachTonePicker({
+  options,
+  value,
+  onSelect,
+}: {
+  options: CoachToneItem[];
+  value: string;
+  onSelect: (v: string) => void;
+}) {
+  return (
+    <View style={styles.toneList}>
+      {options.map((opt) => {
+        const selected = opt.value === value;
+        return (
+          <PressScale key={opt.value} onPress={() => onSelect(opt.value)} scaleTo={0.98}>
+            <View style={[styles.toneCard, selected && styles.toneCardSelected]}>
+              <View style={[styles.toneIconWrap, selected && styles.toneIconWrapSelected]}>
+                <Ionicons
+                  name={opt.icon}
+                  size={20}
+                  color={selected ? OnboardingPalette.accent : OnboardingPalette.textDim}
+                />
+              </View>
+              <View style={styles.toneTextWrap}>
+                <Txt style={styles.toneTitle}>{opt.label}</Txt>
+                <Txt style={styles.toneDesc}>{opt.description}</Txt>
+              </View>
+              <View style={[styles.toneRadio, selected && styles.toneRadioSelected]}>
+                {selected ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
+              </View>
+            </View>
+          </PressScale>
+        );
+      })}
+    </View>
+  );
+}

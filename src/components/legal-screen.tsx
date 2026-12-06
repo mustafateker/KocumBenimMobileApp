@@ -3,6 +3,8 @@ import { StyleSheet, View } from 'react-native';
 
 import { Screen, ScreenHeader } from '@/components/screen';
 import { Card, Txt } from '@/components/ui';
+import { useI18n } from '@/i18n';
+import { LEGAL_CONTENT } from '@/i18n/legal-content';
 import { Palette, Space } from '@/theme/tokens';
 
 export type LegalSection = {
@@ -25,9 +27,11 @@ export function LegalScreen({
   subtitle?: string;
   /** "12 Eylül 2026" gibi okunur bir tarih. */
   updatedAt: string;
-  sections: LegalSection[];
+  sections: readonly LegalSection[];
 }) {
   const router = useRouter();
+  const { locale } = useI18n();
+  const bundle = LEGAL_CONTENT[locale] ?? LEGAL_CONTENT.en;
 
   return (
     <Screen tint={Palette.textDim}>
@@ -38,7 +42,7 @@ export function LegalScreen({
       />
 
       <Txt variant="small" color={Palette.textFaint}>
-        Son güncelleme: {updatedAt}
+        {bundle.lastUpdatedLabel}: {updatedAt}
       </Txt>
 
       <View style={styles.sections}>

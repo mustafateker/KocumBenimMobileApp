@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 
 import { AppDialog } from '@/components/app-dialog';
+import { useI18n } from '@/i18n';
 
 import { ApiError, hasAccessToken } from './api-client';
 import { logHandledError } from './crash-reporter';
@@ -26,6 +27,7 @@ const ErrorDialogContext = createContext<ErrorDialogValue | null>(null);
 const REPEAT_WINDOW_MS = 8000;
 
 export function ErrorDialogProvider({ children }: { children: React.ReactNode }) {
+  const { dict } = useI18n();
   const [dialog, setDialog] = useState<DialogCopy | null>(null);
   const lastShown = useRef<{ key: string; at: number } | null>(null);
 
@@ -55,7 +57,7 @@ export function ErrorDialogProvider({ children }: { children: React.ReactNode })
         return;
       }
       logHandledError(options.code, err);
-      open(describeError(err, options.title));
+      open(describeError(err, options.title, options.code));
     },
     [open]
   );
@@ -70,7 +72,7 @@ export function ErrorDialogProvider({ children }: { children: React.ReactNode })
         icon="alert-circle-outline"
         title={dialog?.title ?? ''}
         message={dialog?.message ?? ''}
-        confirmLabel="Tamam"
+        confirmLabel={dict.errors.ok}
         onConfirm={() => setDialog(null)}
       />
     </ErrorDialogContext.Provider>

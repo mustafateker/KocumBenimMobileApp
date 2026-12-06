@@ -5,18 +5,32 @@ import type { Question } from './types';
 const STORAGE_KEY_AI_DAILY = 'kocumbenim.usage.aiDaily';
 const STORAGE_KEY_MONTHLY_QUESTIONS = 'kocumbenim.usage.monthlyQuestions';
 const STORAGE_KEY_DAILY_AD_QUESTIONS = 'kocumbenim.usage.dailyAdQuestions';
+const STORAGE_KEY_DUO_FREE_HOST_PREFIX = 'kocumbenim.usage.duoFreeHost.';
+const STORAGE_KEY_STATS_WEEKLY_PREFIX = 'kocumbenim.usage.statsWeekly.';
 
-/** Ucretsiz planda gunluk ucretsiz AI mesaj hakki (ilk 3 mesaj reklamsiz). */
+/** Ucretsiz planda gunluk ucretsiz Koçum mesaj hakki (ilk 3 mesaj reklamsiz). */
 export const FREE_DAILY_AI_LIMIT = 3;
-/** Her 1 odullu video reklam izlendiginde acilan ek AI mesaj hakki (+3 mesaj -> TR eCPM'de ~3x-4x kar marji). */
-export const REWARDED_AD_AI_BONUS = 3;
-/** Ucretsiz kullanicinin gunde en fazla kac kez reklam izleyerek ek AI hakki acabilecegi. */
-export const MAX_DAILY_AI_REWARDED_ADS = 2;
+/** Her 1 odullu video reklam izlendiginde acilan ek mesaj hakki (+1 prompt). */
+export const REWARDED_AD_AI_BONUS = 1;
+/** Ucretsiz kullanicinin gunde reklam izleyerek acabilecegi ek prompt sayisi. */
+export const MAX_DAILY_AI_REWARDED_ADS = 20;
 
 /** Pro kullanicilar icin aylik reklamsiz soru hakki. */
 export const PRO_MONTHLY_QUESTION_LIMIT = 60;
-/** Ucretsiz kullanicilar icin odullu reklam izleyerek gunluk soru gonderme hakki. */
-export const FREE_DAILY_AD_QUESTION_LIMIT = 2;
+/** Ucretsiz kullanicilar icin odullu reklam izleyerek gunluk soru gonderme hakki (gunde 1). */
+export const FREE_DAILY_AD_QUESTION_LIMIT = 1;
+
+function getCurrentWeekKey(): string {
+  const now = new Date();
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const day = d.getDay(); // 0=Sun, 1=Mon...
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diffToMonday);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const date = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${date}`;
+}
 
 function getTodayString(): string {
   const d = new Date();
@@ -303,4 +317,62 @@ export async function syncMonthlyQuestionsFromList(questions: Question[]): Promi
     } catch {}
   }
   return finalCount;
+}
+
+/* -------------------------------------------------------------------------- */
+/* BERABER ODAK (Free: kayit sonrasi 1 ucretsiz oda baslatma, sonra Pro)      */
+/* Not: Pro'nun odasina ucretsiz kullanicilar her zaman kodla katilabilir.    */
+/* -------------------------------------------------------------------------- */
+
+export async function canHostDuoRoom(isPro: boolean, userId: number | string | null | undefined): Promise<boolean> {
+  if (isPro) return true;
+  if (!userId) return false;
+  try {
+    const used = await AsyncStorage.getItem(`${STORAGE_KEY_DUO_FREE_HOST_PREFIX}${userId}`);
+    return used !== '1';
+  } catch {
+    return true;
+  }
+}
+
+export async function markFreeDuoHostUsed(userId: number | string | null | undefined): Promise<void> {
+  if (!userId) return;
+  try {
+    await AsyncStorage.setItem(`${STORAGE_KEY_DUO_FREE_HOST_PREFIX}${userId}`, '1');
+  } catch {}
+}
+
+/* -------------------------------------------------------------------------- */
+/* ANALIZ & RAPORLAR (Free: haftada 1 giris, sonrasi hard paywall; Pro: full) */
+/* -------------------------------------------------------------------------- */
+
+export async function hasUsedWeeklyStatsAccess(userId: number | string | null | undefined): Promise<boolean> {
+  if (!userId) return false;
+  const weekKey = getCurrentWeekKey();
+  try {
+    const stored = await AsyncStorage.getItem(`${STORAGE_KEY_STATS_WEEKLY_PREFIX}${userId}`);
+    return stored === weekKey;
+  } catch {
+    return false;
+  }
+}
+
+export async function consumeWeeklyStatsAccess(
+  isPro: boolean,
+  userId: number | string | null | undefined
+): Promise<{ allowed: boolean; weekKey: string }> {
+  const weekKey = getCurrentWeekKey();
+  if (isPro) return { allowed: true, weekKey };
+  if (!userId) return { allowed: false, weekKey };
+  try {
+    const key = `${STORAGE_KEY_STATS_WEEKLY_PREFIX}${userId}`;
+    const stored = await AsyncStorage.getItem(key);
+    if (stored === weekKey) {
+      return { allowed: false, weekKey };
+    }
+    await AsyncStorage.setItem(key, weekKey);
+    return { allowed: true, weekKey };
+  } catch {
+    return { allowed: true, weekKey };
+  }
 }

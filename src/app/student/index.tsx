@@ -23,6 +23,7 @@ import {
   describePlan,
 } from '@/features/focus/plan';
 import { syncStudyPlanReminders } from '@/features/study-plan/plan-reminders';
+import { fmt, useI18n } from '@/i18n';
 import { computeDailyStep, isActivated } from '@/lib/activation';
 import { getPaywallVariant, trackEvent } from '@/lib/analytics';
 import { getAiCoachContext, getSummary, getTasks, getUpcomingLessons, requestAiCoachTask } from '@/lib/api';
@@ -70,6 +71,7 @@ function parseDailyMinutes(dailyHours?: string | null): number {
 export default function Home() {
   const router = useRouter();
   const student = useStudent();
+  const { dict } = useI18n();
   const { refresh } = useSession();
   const { showError } = useErrorDialog();
   const { isPro, presentPaywall } = useSubscription();
@@ -304,14 +306,17 @@ export default function Home() {
           {
             id: 'local-duration',
             category: 'duration',
-            badge: 'Çalışma Süresi',
-            title: `Günlük Hedef: ${targetMinutes} Dakika`,
+            badge: dict.home.durationBadge,
+            title: fmt(dict.home.dailyGoalTarget, { min: targetMinutes }),
             description:
               todayPomodoroMinutes >= targetMinutes
-                ? `Bugün ${todayPomodoroMinutes} dakika çalışarak günlük odak hedefini tamamladın.`
-                : `Bugün ${todayPomodoroMinutes} dakika odaklandın. Hedefini tamamlamak için ${Math.max(25, targetMinutes - todayPomodoroMinutes)} dakikalık oturum başlatabilirsin.`,
+                ? fmt(dict.home.goalDoneDesc, { min: todayPomodoroMinutes })
+                : fmt(dict.home.goalLeftDesc, {
+                    done: todayPomodoroMinutes,
+                    left: Math.max(25, targetMinutes - todayPomodoroMinutes),
+                  }),
             actionType: 'start_focus',
-            actionLabel: 'Odaklanmaya Başla',
+            actionLabel: dict.home.startFocusAction,
             recommendedMinutes: 25,
           },
           {
@@ -343,11 +348,11 @@ export default function Home() {
           rec.actionType === 'assign_task'
             ? {
                 ...rec,
-                badge: 'Günlük Plan',
-                title: 'Bugünü Planla',
-                description: 'Çalışma Planım’dan bugün ne çalışacağını seç, pomodoro ile başla.',
+                badge: dict.home.planTodayBadge,
+                title: dict.home.planTodayTitle,
+                description: dict.home.planTodayDesc,
                 actionType: 'open_study_plan',
-                actionLabel: 'Planıma Git',
+                actionLabel: dict.home.goToPlanBtn,
               }
             : rec
         )
@@ -412,7 +417,7 @@ export default function Home() {
 
         <PressScale onPress={() => router.push('/student/profile')} style={styles.who}>
           <Txt variant="bodyStrong" numberOfLines={1}>
-            Merhaba, {student.nickname ?? student.name.split(' ')[0]}
+            {fmt(dict.home.hello, { name: student.nickname ?? student.name.split(' ')[0] })}
           </Txt>
         </PressScale>
 
@@ -431,9 +436,10 @@ export default function Home() {
       {activated ? (
         <DailyStepCard
           step={dailyStep}
+          noExam={noExam}
           onStartFocus={(minutes) => startStepFocus(minutes, 'home_daily_step')}
           onSendQuestion={() => openQuestionCamera('home_daily_step')}
-          onOpenStats={() => router.push('/stats')}
+          onOpenStats={() => router.push(noExam ? '/student/stats' : '/stats')}
         />
       ) : (
         <FirstStepCard
@@ -447,7 +453,7 @@ export default function Home() {
       <PressScale onPress={openPicker} scaleTo={0.98}>
         <FocusRing progress={ringProgress} color={DetailAccent} track={Palette.border} size={252}>
           <Txt variant="tiny" color={Palette.textFaint}>
-            {multiSession ? 'OTURUM SÜRESİ' : 'ODAK ZAMANI'}
+            {multiSession ? dict.home.sessionLengthUpper : dict.home.focusTimeUpper}
           </Txt>
           <Txt variant="timer" color={Palette.text}>
             {clockFormat(duration)}
@@ -455,7 +461,7 @@ export default function Home() {
           <View style={styles.editHint}>
             <Ionicons name="pencil" size={12} color={Palette.textFaint} />
             <Txt variant="small" color={Palette.textDim}>
-              dokun, değiştir
+              {dict.home.tapToEdit}
             </Txt>
           </View>
         </FocusRing>
@@ -470,7 +476,7 @@ export default function Home() {
               <PressScale key={d.seconds} onPress={() => setDuration(d.seconds)} style={styles.flex}>
                 <View style={[styles.chip, selected && styles.chipActive]}>
                   <Txt variant="smallStrong" color={selected ? Accent : Palette.textDim}>
-                    {d.label}
+                    {`${Math.round(d.seconds / 60)} ${dict.common.minShort}`}
                   </Txt>
                 </View>
               </PressScale>
@@ -482,7 +488,7 @@ export default function Home() {
                 variant="smallStrong"
                 color={!DURATIONS.some((d) => d.seconds === duration) ? Accent : Palette.textDim}
               >
-                Özel
+                {dict.home.customChip}
               </Txt>
             </View>
           </PressScale>
@@ -492,9 +498,9 @@ export default function Home() {
         <View style={styles.planCard}>
           <View style={styles.planRow}>
             <View style={styles.flex}>
-              <Txt variant="smallStrong">Oturum sayısı</Txt>
+              <Txt variant="smallStrong">{dict.home.sessionCountLabel}</Txt>
               <Txt variant="tiny" color={Palette.textDim}>
-                Arka arkaya kaç oturum yapacaksın?
+                {dict.home.sessionCountSub}
               </Txt>
             </View>
             <View style={styles.planCounter}>
@@ -521,7 +527,7 @@ export default function Home() {
 
           {multiSession ? (
             <View style={styles.planBreak}>
-              <Txt variant="smallStrong">Oturum arası mola</Txt>
+              <Txt variant="smallStrong">{dict.home.breakBetweenLabel}</Txt>
               <View style={styles.chipRow}>
                 {BREAK_MINUTE_OPTIONS.map((minutes) => {
                   const selected = breakMinutes === minutes;
@@ -529,7 +535,7 @@ export default function Home() {
                     <PressScale key={minutes} onPress={() => setBreakMinutes(minutes)} style={styles.flex}>
                       <View style={[styles.chip, styles.chipCompact, selected && styles.chipActive]}>
                         <Txt variant="smallStrong" color={selected ? Accent : Palette.textDim}>
-                          {minutes} dk
+                          {`${minutes} ${dict.common.minShort}`}
                         </Txt>
                       </View>
                     </PressScale>
@@ -547,13 +553,13 @@ export default function Home() {
           </View>
         </View>
 
-        <NeonButton label="Çalışmaya Başla" icon="play" color={Accent} size="lg" full onPress={startFocus} />
-        <GhostButton label="Arkadaşınla Çalış" icon="people-outline" color={Accent} full onPress={startDuo} />
+        <NeonButton label={dict.home.startFocusBtn} icon="play" color={Accent} size="lg" full onPress={startFocus} />
+        <GhostButton label={dict.home.studyWithFriend} icon="people-outline" color={Accent} full onPress={startDuo} />
         <PressScale onPress={() => router.push('/beraber')} scaleTo={0.97} hitSlop={6} style={styles.joinLink}>
           <Txt variant="small" color={Palette.textDim} center>
-            Davet kodun mu var?{' '}
+            {dict.home.haveInviteCode}{' '}
             <Txt variant="smallStrong" color={Accent}>
-              Koda katıl
+              {dict.home.joinCode}
             </Txt>
           </Txt>
         </PressScale>
@@ -563,10 +569,10 @@ export default function Home() {
       {/* Otomatik Gunluk Koçum Onerileri */}
       <View style={styles.section}>
         <View style={styles.sectionHead}>
-          <SectionLabel>Günlük Koçum Önerileri</SectionLabel>
+          <SectionLabel>{dict.home.dailyCoachRecs}</SectionLabel>
           <PressScale onPress={() => router.push('/student/ai-coach')}>
             <Txt variant="tiny" color={Accent}>
-              Koçum ile Konuş →
+              {dict.home.talkToKocum}
             </Txt>
           </PressScale>
         </View>
@@ -580,7 +586,7 @@ export default function Home() {
                 </View>
                 <View style={styles.flex}>
                   <View style={styles.aiTitleRow}>
-                    <Txt variant="bodyStrong">Bugünün Koçluk Analizi</Txt>
+                    <Txt variant="bodyStrong">{dict.home.todayAnalysisTitle}</Txt>
                     <View style={styles.proChip}>
                       <Txt variant="tiny" color={Palette.bg} style={styles.proChipText}>
                         PRO
@@ -588,13 +594,13 @@ export default function Home() {
                     </View>
                   </View>
                   <Txt variant="tiny" color={Palette.textDim} style={styles.proLockedDesc}>
-                    {"Yapay zeka koçunun günlük çalışma verilerini ve eksik konularını analiz ederek sana özel çıkardığı hedefler ve koçluk önerileri Koçum Pro'ya özeldir."}
+                    {dict.home.proLockedDesc}
                   </Txt>
                 </View>
               </View>
               <View style={styles.proLockedAction}>
                 <Txt variant="smallStrong" color={Accent}>
-                  {"Koçum Pro'ya Geç ve Analizi Aç →"}
+                  {dict.home.proUnlockBtn}
                 </Txt>
               </View>
             </Card>
@@ -605,16 +611,16 @@ export default function Home() {
               <RaccoonIcon size={44} />
               <View style={styles.flex}>
                 <View style={styles.aiTitleRow}>
-                  <Txt variant="bodyStrong">Bugünün Koçluk Analizi</Txt>
+                  <Txt variant="bodyStrong">{dict.home.todayAnalysisTitle}</Txt>
                   <View style={styles.targetPill}>
                     <Txt variant="tiny" color={Accent}>
-                      Hedef: {targetMinutes} dk
+                      {fmt(dict.home.targetPill, { min: targetMinutes })}
                     </Txt>
                   </View>
                 </View>
                 <Txt variant="tiny" color={Palette.textDim}>
                   {noExam
-                    ? 'Çalışma verilerine göre bugünkü kişisel önerilerin:'
+                    ? dict.home.personalRecsSub
                     : (aiContext?.dailySummary ??
                       `${gradeLabel} çalışma verilerine ve soru çözümlerine göre bugünkü kişisel önerilerin:`)}
                 </Txt>
@@ -671,10 +677,10 @@ export default function Home() {
       {/* Gunluk odevler */}
       <View style={styles.section}>
         <View style={styles.sectionHead}>
-          <SectionLabel>Günlük Ödevler</SectionLabel>
+          <SectionLabel>{dict.home.dailyTasksTitle}</SectionLabel>
           <PressScale onPress={() => router.push('/student/tasks')}>
             <Txt variant="tiny" color={Accent}>
-              Tümünü Gör
+              {dict.home.seeAll}
             </Txt>
           </PressScale>
         </View>
@@ -683,7 +689,7 @@ export default function Home() {
           <Card>
             <Txt variant="small" color={Palette.textDim}>
               {noExam
-                ? 'Bugün için atanmış ödev yok.'
+                ? dict.home.noTasksToday
                 : 'Bugün için atanmış ödev yok. Yukarıdaki Koçum önerisinden günlük ödev oluşturabilirsin.'}
             </Txt>
           </Card>
@@ -718,14 +724,14 @@ export default function Home() {
           <View style={styles.modalCard}>
             <View style={styles.modalAccent} />
             <Txt variant="section" center>
-              Odak süresini ayarla
+              {dict.home.adjustFocusTitle}
             </Txt>
 
             <View style={styles.stepperRow}>
-              <Stepper label="Dakika" value={String(draftMinutes).padStart(2, '0')} onDec={() => bumpMinutes(-1)} onInc={() => bumpMinutes(1)} />
+              <Stepper label={dict.home.minutesLabel} value={String(draftMinutes).padStart(2, '0')} onDec={() => bumpMinutes(-1)} onInc={() => bumpMinutes(1)} />
               <Txt variant="hero">:</Txt>
               <Stepper
-                label="Saniye"
+                label={dict.home.secondsLabel}
                 value={String(draftSeconds).padStart(2, '0')}
                 onDec={() => bumpSeconds(-1)}
                 onInc={() => bumpSeconds(1)}
@@ -733,8 +739,8 @@ export default function Home() {
             </View>
 
             <View style={styles.modalActions}>
-              <GhostButton label="Vazgeç" onPress={() => setPickerOpen(false)} style={styles.flex} full />
-              <NeonButton label="Uygula" color={Accent} onPress={applyDraft} style={styles.flex} full />
+              <GhostButton label={dict.common.cancel} onPress={() => setPickerOpen(false)} style={styles.flex} full />
+              <NeonButton label={dict.home.applyBtn} color={Accent} onPress={applyDraft} style={styles.flex} full />
             </View>
           </View>
         </View>

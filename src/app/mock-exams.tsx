@@ -34,6 +34,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { GhostButton, NeonButton, PressScale } from '@/components/button';
 import { Card, Pill, Txt } from '@/components/ui';
+import { preloadInterstitialAd, showInterstitialIfEligible } from '@/lib/ads';
 import {
   calculateNet,
   deleteMockExam,
@@ -129,8 +130,9 @@ export default function MockExamsScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      preloadInterstitialAd(isPro);
       fetchExams();
-    }, [fetchExams])
+    }, [fetchExams, isPro])
   );
 
   // Öğrencinin kayıtlı olduğu sınav sistemine ait denemeler
@@ -337,7 +339,7 @@ export default function MockExamsScreen() {
               </View>
 
               <Txt variant="body" color={Palette.text} style={styles.aiSummaryText}>
-                {analyzing ? 'Netleriniz ve hedefiniz yapay zeka tarafından analiz ediliyor...' : analysis?.summary}
+                {analyzing ? 'Netleriniz ve hedefiniz Koçum tarafından analiz ediliyor...' : analysis?.summary}
               </Txt>
 
               {!isPro ? (
@@ -345,7 +347,7 @@ export default function MockExamsScreen() {
                   <View style={styles.aiProBannerContent}>
                     <Sparkles size={13} color={DetailAccent} strokeWidth={2.4} />
                     <Txt variant="tiny" color={DetailAccent} style={{ flex: 1, fontWeight: '700' }}>
-                      Koçum Pro ile derinlemesine yapay zeka analizini aç
+                      Koçum Pro ile derinlemesine deneme analizini aç
                     </Txt>
                     <ChevronRight size={13} color={DetailAccent} strokeWidth={2.4} />
                   </View>
@@ -653,6 +655,11 @@ export default function MockExamsScreen() {
         onSaved={() => {
           setModalOpen(false);
           fetchExams();
+          if (!isPro) {
+            setTimeout(() => {
+              void showInterstitialIfEligible('mock_exam_save', false, { bypassCooldown: true });
+            }, 400);
+          }
         }}
         track={track}
       />

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Platform } from 'react-native';
 
+import { useI18n } from '@/i18n';
 import { logHandledError } from '@/lib/crash-reporter';
 import { isUpdateAvailable } from '@/lib/play-update';
 
@@ -16,6 +17,7 @@ const APP_STORE_URL = 'https://apps.apple.com/app/kocum-benim/id6742512999';
  * Acilista ve uygulama arka plandan donunce kontrol eder; bir acilista en fazla bir kez gosterir.
  */
 export function UpdatePrompt({ enabled }: { enabled: boolean }) {
+  const { dict } = useI18n();
   const [visible, setVisible] = useState(false);
   const shown = useRef(false);
 
@@ -52,10 +54,10 @@ export function UpdatePrompt({ enabled }: { enabled: boolean }) {
     <AppDialog
       visible={visible}
       icon="cloud-download-outline"
-      title="Yeni güncelleme mevcut"
-      message="Uygulamanın yeni bir sürümü yayında. Güncelleyerek en yeni özelliklerden ve düzeltmelerden yararlan."
-      confirmLabel="Güncelle"
-      cancelLabel="Sonra"
+      title={dict.misc.updateTitle}
+      message={dict.misc.updateMsg}
+      confirmLabel={dict.misc.updateBtn}
+      cancelLabel={dict.misc.laterBtn}
       onConfirm={update}
       onCancel={() => setVisible(false)}
     />

@@ -10,6 +10,7 @@ import { Mascot } from '@/components/mascot';
 import { ScreenBackground } from '@/components/screen';
 import { SocialAuthButtons } from '@/components/social-auth-buttons';
 import { TextField, Txt } from '@/components/ui';
+import { coachBrandName, getActiveLocale, getDict, useI18n } from '@/i18n';
 import { ApiError } from '@/lib/api-client';
 import { useErrorDialog } from '@/lib/error-dialog';
 import { STUDENT_SELF_SIGNUP_ENABLED } from '@/lib/feature-flags';
@@ -25,6 +26,8 @@ import { Border, OnboardingPalette, Palette, Radius, Space } from '@/theme/token
 export default function Login() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { locale, dict } = useI18n();
+  const brand = locale === 'tr' ? 'Koçum Benim' : coachBrandName(locale);
   const { signIn, signInWithGoogle, signInWithApple } = useSession();
   const { showMessage, showError } = useErrorDialog();
 
@@ -45,16 +48,16 @@ export default function Login() {
       router.replace('/');
     } catch (err: any) {
       if (err instanceof ApiError && err.code === 'FORBIDDEN_ROLE') {
-        showMessage('Öğrenci Hesabı Gerekli', err.message);
+        const e = getDict(getActiveLocale()).errors;
+        showMessage(e.loginFailedTitle, getActiveLocale() === 'tr' ? err.message : e.genericMessage);
       } else if (err?.code === '10' || err?.code === 'DEVELOPER_ERROR') {
+        const e = getDict(getActiveLocale()).errors;
         const runningSha1 = await getRunningApkSha1();
-        const shaNote = runningSha1 ? `\n\nEksik SHA-1: ${runningSha1}` : '';
-        showMessage(
-          'Google İmzası Tanımsız',
-          `Bu uygulamanın SHA-1 sertifika parmak izi Firebase Console / Google Cloud kimlik bilgilerine eklenmemiş (Kod: DEVELOPER_ERROR 10).${shaNote}`
-        );
+        const shaNote = runningSha1 ? `\n\nSHA-1: ${runningSha1}` : '';
+        showMessage(e.configTitle, `${e.genericMessage} (DEVELOPER_ERROR 10)${shaNote}`);
       } else if (err?.code === '7' || err?.code === 'NETWORK_ERROR') {
-        showMessage('Bağlantı Hatası', 'Google Play Services ağ bağlantısı kuramadı. Lütfen internet bağlantınızı kontrol edin.');
+        const e = getDict(getActiveLocale()).errors;
+        showMessage(e.networkTitle, e.networkMessage);
       } else {
         showError(err, { title: 'Google ile giriş yapılamadı', code: 'GOOGLE_LOGIN' });
       }
@@ -73,7 +76,8 @@ export default function Login() {
       router.replace('/');
     } catch (err) {
       if (err instanceof ApiError && err.code === 'FORBIDDEN_ROLE') {
-        showMessage('Öğrenci Hesabı Gerekli', err.message);
+        const e = getDict(getActiveLocale()).errors;
+        showMessage(e.loginFailedTitle, getActiveLocale() === 'tr' ? err.message : e.genericMessage);
       } else {
         showError(err, { title: 'Apple ile giriş yapılamadı', code: 'APPLE_LOGIN' });
       }
@@ -86,7 +90,8 @@ export default function Login() {
     if (submitting) return;
     if (!email.trim() || !password) {
       setHasError(true);
-      showMessage('Eksik bilgi', 'E-posta adresini ve parolanı gir.');
+      const e = getDict(getActiveLocale()).errors;
+      showMessage(e.missingInfoTitle, e.enterEmailPass);
       return;
     }
 
@@ -97,13 +102,11 @@ export default function Login() {
       router.replace('/');
     } catch (err) {
       setHasError(true);
+      const e = getDict(getActiveLocale()).errors;
       if (err instanceof ApiError && err.code === 'FORBIDDEN_ROLE') {
-        showMessage('Öğrenci Hesabı Gerekli', err.message);
+        showMessage(e.loginFailedTitle, getActiveLocale() === 'tr' ? err.message : e.genericMessage);
       } else if (err instanceof ApiError && (err.code === 'INVALID_CREDENTIALS' || err.status === 401)) {
-        showMessage(
-          'Giriş yapılamadı',
-          'E-posta veya parola hatalı. Lütfen kullanıcı adı yerine kayıtlı tam e-posta adresinizi girdiğinizden emin olun.'
-        );
+        showMessage(e.loginFailedTitle, e.wrongCredentialsMsg);
       } else {
         showError(err, { title: 'Giriş yapılamadı', code: 'LOGIN' });
       }
@@ -133,22 +136,22 @@ export default function Login() {
         <View style={styles.brand}>
           <Mascot width={150} mood="wink" />
           <Txt variant="hero" color={OnboardingPalette.text} center>
-            Koçum Benim
+            {brand}
           </Txt>
           <Txt variant="small" color={OnboardingPalette.textDim} center>
-            Odaklan, seviye atla, hedefine yaklaş.
+            {dict.auth.loginTagline}
           </Txt>
         </View>
 
         <View style={styles.form}>
-          <Field label="E-posta">
+          <Field label={dict.auth.emailLabel}>
             <TextField
               value={email}
               onChangeText={(v) => {
                 setEmail(v);
                 setHasError(false);
               }}
-              placeholder="ornek@email.com"
+              placeholder={dict.auth.emailPlaceholder}
               autoCapitalize="none"
               autoCorrect={false}
               autoComplete="email"
@@ -158,14 +161,14 @@ export default function Login() {
             />
           </Field>
 
-          <Field label="Parola">
+          <Field label={dict.auth.passwordLabel}>
             <TextField
               value={password}
               onChangeText={(v) => {
                 setPassword(v);
                 setHasError(false);
               }}
-              placeholder="Parolanı gir"
+              placeholder={dict.auth.passwordPlaceholder}
               secureTextEntry
               autoComplete="password"
               error={hasError}
@@ -178,12 +181,12 @@ export default function Login() {
               {remember ? <Ionicons name="checkmark" size={14} color={OnboardingPalette.surface} /> : null}
             </View>
             <Txt variant="small" color={OnboardingPalette.textDim}>
-              Beni hatırla
+              {dict.auth.rememberMe}
             </Txt>
           </PressScale>
 
           <NeonButton
-            label={submitting ? 'Giriş yapılıyor…' : 'Giriş Yap'}
+            label={submitting ? dict.auth.signingIn : dict.auth.signInBtn}
             icon="log-in"
             color={OnboardingPalette.accent}
             size="lg"
@@ -205,17 +208,13 @@ export default function Login() {
         {STUDENT_SELF_SIGNUP_ENABLED ? (
           <PressScale onPress={() => router.push('/signup')}>
             <Txt variant="small" color={OnboardingPalette.textDim} center>
-              Hesabın yok mu?{' '}
+              {dict.auth.noAccount}{' '}
               <Txt variant="smallStrong" color={OnboardingPalette.accent}>
-                Kayıt ol
+                {dict.auth.signUpLink}
               </Txt>
             </Txt>
           </PressScale>
-        ) : (
-          <Txt variant="small" color={OnboardingPalette.textDim} center>
-            Giriş bilgilerini koçundan alabilirsin.
-          </Txt>
-        )}
+        ) : null}
 
         <View style={styles.legalFooter}>
           <Txt
@@ -223,7 +222,7 @@ export default function Login() {
             color={OnboardingPalette.textFaint}
             onPress={() => router.push('/privacy-policy')}
           >
-            Gizlilik Politikası
+            {dict.settings.privacy}
           </Txt>
           <Txt variant="tiny" color={OnboardingPalette.textFaint}>
             {' · '}
@@ -233,7 +232,7 @@ export default function Login() {
             color={OnboardingPalette.textFaint}
             onPress={() => router.push('/terms')}
           >
-            Kullanım Şartları
+            {dict.settings.terms}
           </Txt>
         </View>
       </KeyboardAwareScrollView>

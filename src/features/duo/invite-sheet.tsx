@@ -27,10 +27,14 @@ import {
   roomFocusParams,
   shortSessions,
 } from '@/features/duo/room';
+import { fmt, getActiveLocale, getDict, useI18n } from '@/i18n';
 import { trackEvent } from '@/lib/analytics';
 import { createFocusRoom, getFocusRoom, leaveFocusRoom, sendFocusRoomHeartbeat } from '@/lib/api';
 import { ApiError, apiMediaUrl } from '@/lib/api-client';
+import { useSession } from '@/lib/session';
+import { useSubscription } from '@/lib/subscription';
 import type { FocusRoom, FocusRoomPlanInput } from '@/lib/types';
+import { canHostDuoRoom, markFreeDuoHostUsed } from '@/lib/usage-limits';
 import { Font, Palette, Radius, Space, pillRadius } from '@/theme/tokens';
 
 export type DuoInviteRequest = {
@@ -52,12 +56,22 @@ const SHEET_CLOSE_MS = 350;
  */
 export function useDuoInvite() {
   const router = useRouter();
+  const { user } = useSession();
+  const { isPro, presentPaywall } = useSubscription();
   const [request, setRequest] = useState<(DuoInviteRequest & { key: number }) | null>(null);
 
-  const open = useCallback((next: DuoInviteRequest) => {
-    setRequest({ ...next, key: Date.now() });
-    trackEvent('duo_invite_opened', { source: next.source });
-  }, []);
+  const open = useCallback(
+    async (next: DuoInviteRequest) => {
+      const allowed = await canHostDuoRoom(isPro, user?.id);
+      if (!allowed) {
+        const upgraded = await presentPaywall('duo_host');
+        if (!upgraded) return;
+      }
+      setRequest({ ...next, key: Date.now() });
+      trackEvent('duo_invite_opened', { source: next.source });
+    },
+    [isPro, presentPaywall, user?.id]
+  );
 
   const goFocus = useCallback(
     (params: Record<string, string>) => {
@@ -83,8 +97,9 @@ export function useDuoInvite() {
 }
 
 function errorText(err: unknown): string {
-  if (err instanceof ApiError && err.message) return err.message;
-  return 'Davet oluşturulamadı. İnternet bağlantını kontrol edip tekrar dene.';
+  const locale = getActiveLocale();
+  if (locale === 'tr' && err instanceof ApiError && err.message) return err.message;
+  return getDict(locale).duo.inviteError;
 }
 
 function DuoInviteSheet({
@@ -98,6 +113,9 @@ function DuoInviteSheet({
   onStart: (room: FocusRoom) => void;
   onSolo: () => void;
 }) {
+  const { dict } = useI18n();
+  const { user } = useSession();
+  const { isPro } = useSubscription();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
 
@@ -133,6 +151,9 @@ function DuoInviteSheet({
         setSkewMs(Date.parse(created.serverTime) - Date.now());
         setNowMs(Date.now());
         setRoom(created);
+        if (!isPro) {
+          void markFreeDuoHostUsed(user?.id);
+        }
       })
       .catch((err) => {
         if (!cancelled) setError(errorText(err));
@@ -140,7 +161,7 @@ function DuoInviteSheet({
     return () => {
       cancelled = true;
     };
-  }, [plan, attempt]);
+  }, [plan, attempt, isPro, user?.id]);
 
   /* Sayfa kapanırsa (geri tuşu, ekrandan çıkış) açık davet de kapanır. */
   useEffect(
@@ -286,8 +307,8 @@ function DuoInviteSheet({
     remainingSec === null
       ? ''
       : remainingSec >= 60
-        ? `Kod ${Math.ceil(remainingSec / 60)} dakika geçerli`
-        : `Kod ${remainingSec} saniye daha geçerli`;
+        ? fmt(dict.duo.expiresMin, { n: Math.ceil(remainingSec / 60) })
+        : fmt(dict.duo.expiresSec, { n: remainingSec });
 
   return (
     <Modal visible transparent animationType="slide" statusBarTranslucent onRequestClose={close}>
@@ -299,7 +320,7 @@ function DuoInviteSheet({
             scaleTo={0.9}
             hitSlop={8}
             style={styles.closeWrap}
-            accessibilityLabel="Daveti kapat"
+            accessibilityLabel={dict.common.close}
           >
             <View style={styles.closeBtn}>
               <Ionicons name="close" size={20} color={Palette.textDim} />
@@ -311,10 +332,10 @@ function DuoInviteSheet({
 
             <View style={styles.titleBlock}>
               <Txt variant="title" center>
-                Arkadaşınla beraber çalış
+                {dict.duo.inviteTitle}
               </Txt>
               <Txt variant="body" color={Palette.textDim} center>
-                Kodu arkadaşına gönder. Katılınca aynı planla aynı anda başlarsınız.
+                {dict.duo.inviteSub}
               </Txt>
             </View>
 
@@ -330,7 +351,7 @@ function DuoInviteSheet({
               {multi ? (
                 <View style={[styles.chip, styles.chipAccent]}>
                   <Txt variant="smallStrong" color="#8A3D0F" style={styles.bold}>
-                    {`Toplam ${details.total}`}
+                    {fmt(dict.duo.totalPrefix, { total: details.total })}
                   </Txt>
                 </View>
               ) : null}
@@ -348,14 +369,14 @@ function DuoInviteSheet({
                 <Txt variant="small" color={Palette.pink} center>
                   {error}
                 </Txt>
-                <NeonButton label="Tekrar dene" icon="refresh" full onPress={retry} />
+                <NeonButton label={dict.errors.retry} icon="refresh" full onPress={retry} />
                 <SoloLink onPress={startSolo} busy={busy} />
               </View>
             ) : !room ? (
               <View style={[styles.stateBlock, styles.loadingBlock]}>
                 <ActivityIndicator color={Palette.text} />
                 <Txt variant="small" color={Palette.textDim}>
-                  Davet kodun hazırlanıyor…
+                  {dict.duo.preparingCode}
                 </Txt>
               </View>
             ) : expired ? (
@@ -364,19 +385,19 @@ function DuoInviteSheet({
                   <Ionicons name="time-outline" size={22} color={DUO_ORANGE_DEEP} />
                 </View>
                 <Txt variant="bodyStrong" center>
-                  Kodun süresi doldu
+                  {dict.duo.codeExpiredTitle}
                 </Txt>
                 <Txt variant="small" color={Palette.textDim} center>
-                  Arkadaşın katılmadı. Yeni bir kod alıp tekrar gönderebilirsin.
+                  {dict.duo.codeExpiredSub}
                 </Txt>
-                <NeonButton label="Yeni kod al" icon="refresh" full onPress={retry} />
+                <NeonButton label={dict.duo.newCodeBtn} icon="refresh" full onPress={retry} />
                 <SoloLink onPress={startSolo} busy={busy} />
               </View>
             ) : (
               <>
                 <View style={styles.codeBlock}>
                   <Txt variant="tiny" color={Palette.textDim} style={styles.codeLabel}>
-                    DAVET KODUN
+                    {dict.duo.yourInviteCode}
                   </Txt>
                   <CodeBoxes code={code} />
                   <View style={styles.expiryRow}>
@@ -388,8 +409,8 @@ function DuoInviteSheet({
                 </View>
 
                 <View style={styles.actions}>
-                  <NeonButton label="Kodu paylaş" icon="share-outline" size="lg" full onPress={share} />
-                  <PressScale onPress={copy} scaleTo={0.97} accessibilityLabel="Bağlantıyı kopyala">
+                  <NeonButton label={dict.duo.shareCodeBtn} icon="share-outline" size="lg" full onPress={share} />
+                  <PressScale onPress={copy} scaleTo={0.97} accessibilityLabel={dict.duo.copyLinkBtn}>
                     <View style={[styles.copyBtn, copied && styles.copyBtnDone]}>
                       <Ionicons
                         name={copied ? 'checkmark' : 'link-outline'}
@@ -397,7 +418,7 @@ function DuoInviteSheet({
                         color={copied ? Palette.green : Palette.text}
                       />
                       <Txt variant="bodyStrong" color={copied ? Palette.green : Palette.text}>
-                        {copied ? 'Kopyalandı' : 'Bağlantıyı kopyala'}
+                        {copied ? dict.duo.copiedBtn : dict.duo.copyLinkBtn}
                       </Txt>
                     </View>
                   </PressScale>
@@ -407,16 +428,16 @@ function DuoInviteSheet({
                   <View style={styles.waitText}>
                     <PulseDot />
                     <Txt variant="smallStrong" numberOfLines={1} style={styles.shrink}>
-                      Arkadaşın bekleniyor…
+                      {dict.duo.waitingFriend}
                     </Txt>
                   </View>
-                  <PressScale onPress={startSolo} disabled={busy} scaleTo={0.95} accessibilityLabel="Yalnız başla">
+                  <PressScale onPress={startSolo} disabled={busy} scaleTo={0.95} accessibilityLabel={dict.duo.startSoloBtn}>
                     <View style={styles.soloBtn}>
                       {busy ? (
                         <ActivityIndicator size="small" color={Palette.text} />
                       ) : (
                         <Txt variant="smallStrong" color={Palette.purple} style={styles.bold}>
-                          Yalnız başla
+                          {dict.duo.startSoloBtn}
                         </Txt>
                       )}
                     </View>
@@ -432,10 +453,11 @@ function DuoInviteSheet({
 }
 
 function SoloLink({ onPress, busy }: { onPress: () => void; busy: boolean }) {
+  const { dict } = useI18n();
   return (
     <PressScale onPress={onPress} disabled={busy} scaleTo={0.95} hitSlop={6}>
       <Txt variant="smallStrong" color={Palette.textDim} style={styles.soloLink}>
-        Yalnız başla
+        {dict.duo.startSoloBtn}
       </Txt>
     </PressScale>
   );

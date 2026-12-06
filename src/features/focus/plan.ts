@@ -6,6 +6,8 @@
  * böylece test edilebilir.
  */
 
+import { fmt, getActiveLocale, getDict } from '@/i18n';
+
 export type FocusPhaseKind = 'work' | 'break';
 
 export type FocusPhase = {
@@ -140,8 +142,9 @@ export function formatPhaseDuration(sec: number): string {
   const total = Math.max(0, Math.round(sec));
   const minutes = Math.floor(total / 60);
   const seconds = total % 60;
-  if (minutes === 0) return `${seconds} sn`;
-  return seconds ? `${minutes} dk ${seconds} sn` : `${minutes} dk`;
+  const minShort = getDict(getActiveLocale()).common.minShort;
+  if (minutes === 0) return `${seconds}s`;
+  return seconds ? `${minutes} ${minShort} ${seconds}s` : `${minutes} ${minShort}`;
 }
 
 /** Toplam süre için: "3 sa 20 dk", "50 dk". */
@@ -150,36 +153,38 @@ export function formatTotalDuration(sec: number): string {
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
   const seconds = total % 60;
+  const { minShort, hourShort } = getDict(getActiveLocale()).common;
   const parts: string[] = [];
-  if (hours) parts.push(`${hours} sa`);
-  if (minutes) parts.push(`${minutes} dk`);
-  if (seconds && !hours) parts.push(`${seconds} sn`);
-  return parts.length ? parts.join(' ') : '0 dk';
+  if (hours) parts.push(`${hours} ${hourShort}`);
+  if (minutes) parts.push(`${minutes} ${minShort}`);
+  if (seconds && !hours) parts.push(`${seconds}s`);
+  return parts.length ? parts.join(' ') : `0 ${minShort}`;
 }
 
 export function phaseTitle(phase: FocusPhase): string {
-  if (phase.kind === 'break') return 'Mola';
-  return phase.title ?? `${phase.session}. Oturum`;
+  const dict = getDict(getActiveLocale());
+  if (phase.kind === 'break') return dict.plan.breakLabel;
+  return phase.title ?? `${phase.session}. ${dict.plan.sessionWord}`;
 }
 
 /** Bildirim cümlelerinde: "Sözel Bölüm", "2. oturum". */
 function sessionLabel(phase: FocusPhase): string {
-  return phase.title ?? `${phase.session}. oturum`;
+  return phase.title ?? `${phase.session}. ${getDict(getActiveLocale()).plan.sessionWord}`;
 }
 
 /**
- * Kısa özet: "3 × 60 dk odak · 2 × 10 dk mola · Toplam 3 sa 20 dk".
- * Oturumlar farklıysa: "2 oturum (75 dk + 80 dk) odak · 1 × 15 dk mola · Toplam 2 sa 50 dk".
+ * Kısa özet: "3 × 60 dk · 2 × 10 dk mola · 3 sa 20 dk".
  */
 export function describePlan(plan: FocusPlan): string {
-  if (plan.sessions <= 1) return `Tek oturum · ${formatPhaseDuration(plan.workSec)} odak`;
+  const dict = getDict(getActiveLocale());
+  if (plan.sessions <= 1) return `1 × ${formatPhaseDuration(plan.workSec)}`;
   const totals = planTotals(plan);
   const breaks = plan.sessions - 1;
   const secs = Array.from({ length: plan.sessions }, (_, i) => sessionSec(plan, i + 1));
   const work = secs.every((sec) => sec === secs[0])
-    ? `${plan.sessions} × ${formatPhaseDuration(secs[0])} odak`
-    : `${plan.sessions} oturum (${secs.map(formatPhaseDuration).join(' + ')}) odak`;
-  return `${work} · ${breaks} × ${formatPhaseDuration(plan.breakSec)} mola · Toplam ${formatTotalDuration(
+    ? `${plan.sessions} × ${formatPhaseDuration(secs[0])}`
+    : `${plan.sessions} ${dict.plan.sessionWord} (${secs.map(formatPhaseDuration).join(' + ')})`;
+  return `${work} · ${breaks} × ${formatPhaseDuration(plan.breakSec)} ${dict.plan.breakLabel} · ${formatTotalDuration(
     totals.totalSec
   )}`;
 }
@@ -241,33 +246,30 @@ export function phaseEndMessage(
   totalSessions: number,
   afterNext?: FocusPhase
 ): { title: string; body: string } {
+  const dict = getDict(getActiveLocale());
   if (!next) {
-    if (totalSessions <= 1) {
-      return {
-        title: 'Çalışman tamamlandı',
-        body: 'Planladığın çalışmayı bitirdin, tebrikler! Sonucunu görmek için dokun.',
-      };
-    }
     return {
-      title: 'Tüm oturumlar tamamlandı',
-      body: `${totalSessions} oturumluk planını bitirdin, tebrikler! Sonucunu görmek için dokun.`,
+      title: dict.duo.outcomePlanDoneTitle,
+      body: dict.focusUi.planCompletedBadge,
     };
   }
   if (ended.kind === 'work') {
-    const upcoming = afterNext ? sessionLabel(afterNext) : `${ended.session + 1}. oturum`;
+    const upcoming = afterNext
+      ? sessionLabel(afterNext)
+      : sessionLabel({ kind: 'work', session: ended.session + 1, sec: 0 });
     return {
-      title: `${capitalize(sessionLabel(ended))} tamamlandı`,
-      body: `${formatPhaseDuration(next.sec)} mola başladı. Sıradaki: ${upcoming}.`,
+      title: `${capitalize(sessionLabel(ended))} · ${dict.focusUi.statusDone}`,
+      body: fmt(dict.focusUi.breakTimeHint, { next: upcoming }),
     };
   }
   return {
-    title: 'Mola bitti',
-    body: `${capitalize(sessionLabel(next))} başladı. Odaklanma zamanı!`,
+    title: `${dict.focusUi.breakLabel} · ${dict.focusUi.statusDone}`,
+    body: `${capitalize(sessionLabel(next))} · ${dict.focusUi.inFocusNotice}`,
   };
 }
 
 function capitalize(text: string): string {
-  return text.charAt(0).toLocaleUpperCase('tr-TR') + text.slice(1);
+  return text.charAt(0).toLocaleUpperCase() + text.slice(1);
 }
 
 /** Şu anki adımın kalanından başlayarak her adım geçişi için bildirim zamanı. */

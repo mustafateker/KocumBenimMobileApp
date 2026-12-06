@@ -19,29 +19,26 @@ import {
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 
-import { PressScale } from '@/components/button';
+import { NeonButton, PressScale } from '@/components/button';
 import { WeekBars } from '@/components/charts';
+import { MenuButton, NotificationBell } from '@/components/header-actions';
 import { Screen, ScreenHeader } from '@/components/screen';
 import { Card, EmptyState, IconBubble, ProgressBar, Segmented, Txt } from '@/components/ui';
+import { coachBrandName, fmt, useI18n } from '@/i18n';
 import { getCompletedTasks, getStats, getSummary } from '@/lib/api';
 import { dayLabel, humanDuration, relativeTime } from '@/lib/date';
 import { useErrorDialog } from '@/lib/error-dialog';
 import { Rules } from '@/lib/gamification';
 import { getExamTrack, isExamYearStudent } from '@/lib/mock-exams';
 import { useSession } from '@/lib/session';
+import { isNoExamStudent } from '@/lib/student-mode';
 import { useSubscription } from '@/lib/subscription';
-import { showInterstitialIfEligible } from '@/lib/ads';
 import { categoryIcon } from '@/lib/task-categories';
 import type { Student, StudentStats, StudentSummary, Task, TopicBreakdown, TopicReport } from '@/lib/types';
+import { consumeWeeklyStatsAccess } from '@/lib/usage-limits';
 import { Accent, Border, DetailAccent, Palette, Radius, Space, pillRadius } from '@/theme/tokens';
 
 type ReportTab = 'overview' | 'subjects' | 'history';
-
-const TAB_OPTIONS: { key: ReportTab; label: string }[] = [
-  { key: 'overview', label: 'Genel Bakış' },
-  { key: 'subjects', label: 'Ders & Konular' },
-  { key: 'history', label: 'Çalışma Geçmişi' },
-];
 
 const EMPTY_STATS: StudentStats = {
   totalTasks: 0,
@@ -70,32 +67,31 @@ export default function Stats() {
   return <StatsContent student={user} />;
 }
 
-function StatsContent({ student }: { student: Student }) {
+export function StatsContent({ student, asTab = false }: { student: Student; asTab?: boolean }) {
+  const { locale, dict } = useI18n();
+  const brand = coachBrandName(locale);
+  const noExam = isNoExamStudent(student.grade);
   const isLgs = getExamTrack(student.grade) === 'lgs';
   const { showError } = useErrorDialog();
-  const { isPro } = useSubscription();
+  const { isPro, presentPaywall } = useSubscription();
   const router = useRouter();
 
+  const visibleTabs = useMemo(() => {
+    const all: { key: ReportTab; label: string }[] = [
+      { key: 'overview', label: dict.stats.tabOverview },
+      { key: 'subjects', label: dict.stats.tabSubjects },
+      { key: 'history', label: dict.stats.tabHistory },
+    ];
+    return noExam ? all.filter((t) => t.key !== 'subjects') : all;
+  }, [noExam, dict]);
   const [activeTab, setActiveTab] = useState<ReportTab>('overview');
   const [stats, setStats] = useState<StudentStats>(EMPTY_STATS);
   const [summary, setSummary] = useState<StudentSummary | null>(null);
   const [completed, setCompleted] = useState<Task[]>([]);
+  const [accessState, setAccessState] = useState<'checking' | 'granted' | 'locked'>('checking');
+  const effectiveAccess = isPro ? 'granted' : accessState;
 
-  const adCheckedRef = useRef(false);
-
-  // Ucretsiz kullanicilara 30 dk aralikla gecis reklami goster
-  // Ekran acilis animasyonu (slide_from_right) bittikten sonra calisir, boylece UIKit gecis cakismasi yasanmaz
-  useEffect(() => {
-    if (adCheckedRef.current) return;
-    adCheckedRef.current = true;
-
-    const timer = setTimeout(() => {
-      showInterstitialIfEligible('stats_open', isPro).catch(() => {});
-    }, 600);
-
-    return () => clearTimeout(timer);
-  }, [isPro]);
-
+  const paywallOpeningRef = useRef(false);
   const handleBack = useCallback(() => {
     if (router.canGoBack()) {
       router.back();
@@ -105,25 +101,83 @@ function StatsContent({ student }: { student: Student }) {
   }, [router]);
 
   useEffect(() => {
+    if (asTab) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       handleBack();
       return true;
     });
     return () => sub.remove();
-  }, [handleBack]);
+  }, [asTab, handleBack]);
+
+  const loadReportData = useCallback(() => {
+    Promise.all([getStats(), getCompletedTasks(), getSummary()])
+      .then(([s, c, sum]) => {
+        setStats(s);
+        setCompleted(c);
+        setSummary(sum);
+      })
+      .catch((err) => {
+        showError(err, { title: 'Raporlar yüklenemedi', code: 'STATS_LOAD' });
+      });
+  }, [showError]);
+
+  const triggerHardPaywall = useCallback(async () => {
+    if (paywallOpeningRef.current) return;
+    paywallOpeningRef.current = true;
+    try {
+      const upgraded = await presentPaywall('stats_weekly_limit');
+      if (upgraded) {
+        setAccessState('granted');
+        loadReportData();
+      } else if (!asTab) {
+        handleBack();
+      }
+    } finally {
+      paywallOpeningRef.current = false;
+    }
+  }, [presentPaywall, loadReportData, asTab, handleBack]);
+
+  // Ref uzerinden cagiriyoruz ki presentPaywall / showError referansi degisince
+  // useFocusEffect ekran acikken tekrar calisip haftalik hakki ikinci kez tuketmesin.
+  const loadReportDataRef = useRef(loadReportData);
+  const triggerHardPaywallRef = useRef(triggerHardPaywall);
+  useEffect(() => {
+    loadReportDataRef.current = loadReportData;
+    triggerHardPaywallRef.current = triggerHardPaywall;
+  });
 
   useFocusEffect(
     useCallback(() => {
-      Promise.all([getStats(), getCompletedTasks(), getSummary()])
-        .then(([s, c, sum]) => {
-          setStats(s);
-          setCompleted(c);
-          setSummary(sum);
-        })
-        .catch((err) => {
-          showError(err, { title: 'Raporlar yüklenemedi', code: 'STATS_LOAD' });
-        });
-    }, [showError])
+      let active = true;
+      let paywallTimer: ReturnType<typeof setTimeout> | null = null;
+
+      if (isPro) {
+        loadReportDataRef.current();
+        return () => {
+          active = false;
+        };
+      }
+
+      void consumeWeeklyStatsAccess(false, student.id).then(({ allowed }) => {
+        if (!active) return;
+        if (allowed) {
+          setAccessState('granted');
+          loadReportDataRef.current();
+        } else {
+          setAccessState('locked');
+          // Ekran / tab gecis animasyonu bittikten sonra 1 kez paywall ac (UIKit modal cakismasini onler).
+          paywallTimer = setTimeout(() => {
+            if (!active) return;
+            void triggerHardPaywallRef.current();
+          }, 350);
+        }
+      });
+
+      return () => {
+        active = false;
+        if (paywallTimer) clearTimeout(paywallTimer);
+      };
+    }, [isPro, student.id])
   );
 
   // Genel hesaplamalar
@@ -209,63 +263,101 @@ function StatsContent({ student }: { student: Student }) {
 
   // Motive edici koçluk mesajı
   const coachInsight = useMemo(() => {
-    const target = student.targetUniversity || student.targetHighSchool || student.goal;
     let message = '';
-    let levelTitle = 'İstikrarlı Başlangıç';
+    let levelTitle = dict.stats.insightStartTitle;
 
     if (stats.currentStreak >= 7) {
-      levelTitle = 'Yüksek Disiplin Düzeyi';
-      message = `${stats.currentStreak} günlük çalışma serin olağanüstü bir irade göstergesi. Çalışma alışkanlığını bir yaşam disiplinine dönüştürdün.`;
+      levelTitle = dict.stats.insightHighTitle;
+      message = fmt(dict.stats.insightHighMsg, { streak: stats.currentStreak });
     } else if (stats.currentStreak >= 3) {
-      levelTitle = 'Gelişen Odak Düzeyi';
-      message = `${stats.currentStreak} günlük serin devam ediyor. Her gün masaya oturarak hedeflerine doğru kararlı adımlar atıyorsun. Zinciri kırma!`;
+      levelTitle = dict.stats.insightMidTitle;
+      message = fmt(dict.stats.insightMidMsg, { streak: stats.currentStreak });
     } else if (todayMinutes > 0) {
-      levelTitle = 'Günün Başlangıcı';
-      message = `Bugün odaklanma oturumuna başladın. Her tamamlanan odak ve çözülen soru seni hayal ettiğin başarıya yaklaştıracak.`;
+      levelTitle = dict.stats.insightStartTitle;
+      message = dict.stats.insightStartMsg;
     } else {
-      levelTitle = 'Yeni Bir Fırsat';
-      message = `Her yeni gün hedefin için taze bir fırsattır. İlk odak oturumunu tamamlayarak serini bugün başlatabilirsin.`;
-    }
-
-    if (target) {
-      message += ` ${target} hedefin için gösterdiğin bu emek çok değerli.`;
+      levelTitle = dict.stats.insightNewTitle;
+      message = dict.stats.insightNewMsg;
     }
 
     return { message, levelTitle };
-  }, [stats.currentStreak, todayMinutes, student]);
+  }, [stats.currentStreak, todayMinutes, dict]);
 
   const dynamicQuote = useMemo(() => {
     if (student.goal) {
       return `“${student.goal}”`;
     }
     if (student.targetHighSchool) {
-      return `“${student.targetHighSchool} hedefi, her gün atılan kararlı adımların toplamıdır.”`;
+      return `“${student.targetHighSchool}”`;
     }
     if (student.targetUniversity) {
-      return `“${student.targetUniversity} hedefine ulaşmak, bugünkü çalışma disiplininden geçer.”`;
+      return `“${student.targetUniversity}”`;
     }
-    if (student.career) {
-      return `“Geleceğin başarılı ${student.career} adayı olarak bugün attığın her adım seni hayaline yaklaştırıyor.”`;
-    }
-    if (stats.currentStreak >= 3) {
-      return `“${stats.currentStreak} günlük serin devam ediyor. Başarı, her gün tekrarlanan küçük disiplinlerin sonucudur.”`;
-    }
-    return '“Gelecek, bugünden hazırlananlara aittir.”';
-  }, [student.goal, student.targetHighSchool, student.targetUniversity, student.career, stats.currentStreak]);
+    return dict.stats.defaultQuote;
+  }, [student.goal, student.targetHighSchool, student.targetUniversity, dict]);
+
+  if (effectiveAccess === 'checking') {
+    return (
+      <Screen tint={Palette.bg}>
+        <ScreenHeader
+          title={noExam ? dict.stats.titleFocus : dict.stats.titleExam}
+          subtitle={noExam ? dict.stats.subtitleFocus : dict.stats.subtitleExam}
+          left={asTab ? <MenuButton /> : undefined}
+          right={asTab ? <NotificationBell /> : undefined}
+          onBack={asTab ? undefined : handleBack}
+        />
+      </Screen>
+    );
+  }
+
+  if (effectiveAccess === 'locked') {
+    return (
+      <Screen tint={Palette.bg}>
+        <ScreenHeader
+          title={noExam ? dict.stats.titleFocus : dict.stats.titleExam}
+          subtitle={noExam ? dict.stats.subtitleFocus : dict.stats.subtitleExam}
+          left={asTab ? <MenuButton /> : undefined}
+          right={asTab ? <NotificationBell /> : undefined}
+          onBack={asTab ? undefined : handleBack}
+        />
+        <Card style={styles.lockedCard}>
+          <View style={styles.lockedIconWrap}>
+            <Ionicons name="lock-closed" size={28} color={Accent} />
+          </View>
+          <Txt variant="title" center>
+            {dict.misc.weeklyLimitTitle}
+          </Txt>
+          <Txt variant="body" color={Palette.textDim} center>
+            {dict.misc.weeklyLimitDesc}
+          </Txt>
+          <NeonButton
+            label={dict.misc.unlockReportsBtn}
+            icon="sparkles"
+            color={Accent}
+            size="lg"
+            full
+            onPress={() => void triggerHardPaywall()}
+          />
+        </Card>
+      </Screen>
+    );
+  }
 
   return (
     <Screen tint={Palette.bg}>
       <ScreenHeader
-        title="Raporlar & İstatistikler"
-        subtitle="Çalışma ve başarı analizlerin"
-        onBack={handleBack}
+        title={noExam ? dict.stats.titleFocus : dict.stats.titleExam}
+        subtitle={noExam ? dict.stats.subtitleFocus : dict.stats.subtitleExam}
+        left={asTab ? <MenuButton /> : undefined}
+        right={asTab ? <NotificationBell /> : undefined}
+        onBack={asTab ? undefined : handleBack}
       />
 
       {/* Sekme Secici */}
       <View style={styles.segmentWrap}>
         <Segmented
-          options={TAB_OPTIONS}
-          value={activeTab}
+          options={visibleTabs}
+          value={noExam && activeTab === 'subjects' ? 'overview' : activeTab}
           onChange={setActiveTab}
           color={Accent}
         />
@@ -282,7 +374,7 @@ function StatsContent({ student }: { student: Student }) {
               </View>
               <View style={styles.flex}>
                 <Txt variant="smallStrong" color={Palette.text}>
-                  Koçunun Değerlendirmesi
+                  {dict.stats.coachReview}
                 </Txt>
                 <Txt variant="tiny" color={DetailAccent} style={styles.coachLevelText}>
                   {coachInsight.levelTitle}
@@ -320,7 +412,7 @@ function StatsContent({ student }: { student: Student }) {
                       <View style={styles.mockExamsAiBadge}>
                         <Sparkles size={11} color={DetailAccent} />
                         <Txt variant="tiny" color={DetailAccent} weight="bold">
-                          AI
+                          {brand}
                         </Txt>
                       </View>
                     </View>
@@ -338,33 +430,37 @@ function StatsContent({ student }: { student: Student }) {
           <View style={styles.metricGrid}>
             <MetricCard
               icon={<Timer size={18} color={DetailAccent} strokeWidth={2.2} />}
-              value={`${todayMinutes} dk`}
-              label="Bugün Odak"
+              value={`${todayMinutes} ${dict.common.minShort}`}
+              label={dict.stats.todayFocus}
             />
             <MetricCard
               icon={<Clock size={18} color={DetailAccent} strokeWidth={2.2} />}
               value={humanDuration(weekMinutes * 60)}
-              label="Haftalık Odak"
+              label={dict.stats.weeklyFocus}
             />
-            <MetricCard
-              icon={<CheckCircle2 size={18} color={DetailAccent} strokeWidth={2.2} />}
-              value={String(totalSolved)}
-              label="Çözülen Soru"
-            />
-            <MetricCard
-              icon={<TrendingUp size={18} color={DetailAccent} strokeWidth={2.2} />}
-              value={totalSolved > 0 ? `%${accuracyRate}` : '-'}
-              label="Net Başarı"
-            />
+            {!noExam ? (
+              <>
+                <MetricCard
+                  icon={<CheckCircle2 size={18} color={DetailAccent} strokeWidth={2.2} />}
+                  value={String(totalSolved)}
+                  label={dict.stats.solvedQuestions}
+                />
+                <MetricCard
+                  icon={<TrendingUp size={18} color={DetailAccent} strokeWidth={2.2} />}
+                  value={totalSolved > 0 ? `%${accuracyRate}` : '-'}
+                  label={dict.stats.accuracy}
+                />
+              </>
+            ) : null}
             <MetricCard
               icon={<CheckSquare size={18} color={DetailAccent} strokeWidth={2.2} />}
               value={`%${completionRate}`}
-              label="Görev Bitirme"
+              label={dict.stats.taskCompletion}
             />
             <MetricCard
               icon={<Flame size={18} color={DetailAccent} strokeWidth={2.2} />}
-              value={`${stats.currentStreak} Gün`}
-              label="Aktif Seri"
+              value={`${stats.currentStreak} ${dict.common.days}`}
+              label={dict.stats.activeStreak}
             />
           </View>
 
@@ -373,16 +469,16 @@ function StatsContent({ student }: { student: Student }) {
             <View style={styles.cardHeaderRow}>
               <View>
                 <Txt variant="section" color={Palette.text}>
-                  Son 7 Günlük Odak
+                  {dict.stats.last7Days}
                 </Txt>
                 <Txt variant="tiny" color={Palette.textDim}>
-                  Hedef çizgin: günde {Rules.dailyGoalMinutes} dk
+                  {fmt(dict.stats.dailyGoalLine, { min: Rules.dailyGoalMinutes })}
                 </Txt>
               </View>
               <View style={styles.timeBadge}>
                 <Calendar size={13} color={DetailAccent} strokeWidth={2} />
                 <Txt variant="tiny" color={Palette.text}>
-                  {(weekMinutes / 60).toFixed(1)} sa
+                  {(weekMinutes / 60).toFixed(1)} {dict.common.hourShort}
                 </Txt>
               </View>
             </View>
@@ -392,10 +488,10 @@ function StatsContent({ student }: { student: Student }) {
             {bestDay && bestDay.minutes > 0 ? (
               <View style={styles.chartFootRow}>
                 <Txt variant="tiny" color={Palette.textFaint}>
-                  Bu haftanın en yoğun günü:
+                  {dict.stats.busiestDay}
                 </Txt>
                 <Txt variant="tiny" color={DetailAccent} style={styles.bold}>
-                  {dayLabel(bestDay.day)} ({bestDay.minutes} dk)
+                  {dayLabel(bestDay.day)} ({bestDay.minutes} {dict.common.minShort})
                 </Txt>
               </View>
             ) : null}
@@ -480,23 +576,25 @@ function StatsContent({ student }: { student: Student }) {
             </Card>
           ) : null}
 
-          {/* Konu Analizine Hızlı Geçiş Butonu */}
-          <PressScale onPress={() => setActiveTab('subjects')}>
-            <Card style={styles.jumpCard}>
-              <View style={styles.jumpCardIcon}>
-                <BookOpen size={18} color={DetailAccent} strokeWidth={2.2} />
-              </View>
-              <View style={styles.flex}>
-                <Txt variant="bodyStrong" color={Palette.text}>
-                  Ders ve Konu Raporlarını İncele
-                </Txt>
-                <Txt variant="tiny" color={Palette.textDim}>
-                  Güçlü olduğun ve tekrar etmen gereken konular
-                </Txt>
-              </View>
-              <Ionicons name="chevron-forward" size={16} color={DetailAccent} />
-            </Card>
-          </PressScale>
+          {/* Konu Analizine Hızlı Geçiş Butonu — sadece sınav modunda */}
+          {!noExam ? (
+            <PressScale onPress={() => setActiveTab('subjects')}>
+              <Card style={styles.jumpCard}>
+                <View style={styles.jumpCardIcon}>
+                  <BookOpen size={18} color={DetailAccent} strokeWidth={2.2} />
+                </View>
+                <View style={styles.flex}>
+                  <Txt variant="bodyStrong" color={Palette.text}>
+                    Ders ve Konu Raporlarını İncele
+                  </Txt>
+                  <Txt variant="tiny" color={Palette.textDim}>
+                    Güçlü olduğun ve tekrar etmen gereken konular
+                  </Txt>
+                </View>
+                <Ionicons name="chevron-forward" size={16} color={DetailAccent} />
+              </Card>
+            </PressScale>
+          ) : null}
         </View>
       )}
 
@@ -624,15 +722,15 @@ function StatsContent({ student }: { student: Student }) {
             <View style={styles.sectionHeaderRow}>
               <Layers size={15} color={DetailAccent} strokeWidth={2.2} />
               <Txt variant="smallStrong" color={Palette.text}>
-                Tamamlanan Çalışmalar ({completed.length})
+                {fmt(dict.misc.completedSessionsHeader, { n: completed.length })}
               </Txt>
             </View>
 
             {completed.length === 0 ? (
               <EmptyState
                 icon="checkmark-done-outline"
-                title="Henüz tamamlanmış görev yok"
-                subtitle="İlk odak veya soru görevini bitirdiğinde burada listelenecek."
+                title={dict.misc.noCompletedTitle}
+                subtitle={dict.misc.noCompletedSub}
                 color={DetailAccent}
               />
             ) : (
@@ -657,7 +755,7 @@ function StatsContent({ student }: { student: Student }) {
                           </View>
                         ) : null}
                         <Txt variant="tiny" color={Palette.textFaint}>
-                          {relativeTime(task.completedAt ?? task.dueDate)} tamamlandı
+                          {relativeTime(task.completedAt ?? task.dueDate)} {dict.misc.completedSuffix}
                         </Txt>
                       </View>
                     </View>
@@ -755,6 +853,20 @@ function TopicReportRow({ topic }: { topic: TopicReport }) {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  lockedCard: {
+    marginTop: Space.xl,
+    padding: Space.xl,
+    alignItems: 'center',
+    gap: Space.md,
+  },
+  lockedIconWrap: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: Palette.orangeSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   bold: { fontWeight: '600' },
   segmentWrap: {
     marginBottom: Space.md,

@@ -2,6 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fetch as expoFetch } from 'expo/fetch';
 import { File } from 'expo-file-system';
 
+import { getActiveLocale, getDict } from '@/i18n';
+
 /**
  * Backend'in mobil uygulamadan gorunen adresi. EXPO_PUBLIC_ ile basladigi
  * icin derlenmis pakete gomulur — bu yuzden burada asla sunucu sirri
@@ -91,12 +93,13 @@ export class ApiError extends Error {
 }
 
 async function toApiError(res: Response): Promise<ApiError> {
+  const fallback = getDict(getActiveLocale()).errors.genericMessage;
   try {
     const body = await res.json();
     const err = body?.error ?? {};
-    return new ApiError(res.status, err.code ?? 'UNKNOWN', err.message ?? 'Bir hata oluştu.', err.details ?? null);
+    return new ApiError(res.status, err.code ?? 'UNKNOWN', err.message ?? fallback, err.details ?? null);
   } catch {
-    return new ApiError(res.status, 'UNKNOWN', 'Bir hata oluştu.');
+    return new ApiError(res.status, 'UNKNOWN', fallback);
   }
 }
 
@@ -156,21 +159,12 @@ async function doFetch(url: string, init: RequestInit): Promise<Response> {
   try {
     return await expoFetch(url, { ...init, signal: controller.signal });
   } catch (err) {
+    const e = getDict(getActiveLocale()).errors;
     if (controller.signal.aborted) {
-      throw new ApiError(
-        0,
-        'TIMEOUT',
-        `Sunucuya ${REQUEST_TIMEOUT_MS / 1000} saniye içinde ulaşılamadı. İnternet bağlantını kontrol edip tekrar dene.`,
-        { url }
-      );
+      throw new ApiError(0, 'TIMEOUT', e.timeoutMessage, { url });
     }
     const originalMessage = err instanceof Error ? err.message : String(err);
-    throw new ApiError(
-      0,
-      'NETWORK_ERROR',
-      'Sunucuya bağlanılamadı. İnternet bağlantını kontrol et.',
-      { url, originalMessage }
-    );
+    throw new ApiError(0, 'NETWORK_ERROR', e.networkMessage, { url, originalMessage });
   } finally {
     clearTimeout(timer);
   }
@@ -187,7 +181,10 @@ async function request<T>(path: string, options: RequestOptions = {}, retried = 
     );
   }
 
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'Accept-Language': getActiveLocale(),
+  };
   if (auth && accessToken) headers.Authorization = `Bearer ${accessToken}`;
 
   const resolvedBody = typeof body === 'function' ? (body as () => unknown)() : body;

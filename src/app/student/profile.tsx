@@ -9,12 +9,14 @@ import { MenuButton, NotificationBell } from '@/components/header-actions';
 import { Screen, ScreenHeader } from '@/components/screen';
 import { Typography } from '@/components/typography';
 import { Card, Pill, ProgressBar } from '@/components/ui';
+import { DISCIPLINE_MEANINGS, MOTIVATIONS } from '@/features/onboarding/data';
 import {
   getProfileCompletion,
   loadProfileQuestionContext,
   PROFILE_QUESTION_LABEL,
   type ProfileQuestionContext,
 } from '@/features/onboarding/profile-questions';
+import { fmt, useI18n } from '@/i18n';
 import { getSummary } from '@/lib/api';
 import { humanDuration } from '@/lib/date';
 import { useErrorDialog } from '@/lib/error-dialog';
@@ -42,8 +44,8 @@ import {
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
 type DreamMeta = {
+  key: 'career' | 'highSchool' | 'university' | 'department';
   icon: IconName;
-  label: string;
   pick: (s: Student) => string | null | undefined;
   accentColor: string;
   softColor: string;
@@ -51,29 +53,29 @@ type DreamMeta = {
 
 const DREAM_ITEMS: DreamMeta[] = [
   {
+    key: 'career',
     icon: 'briefcase',
-    label: 'Hedef Mesleğim',
     pick: (s) => s.career,
     accentColor: Palette.blue,
     softColor: Palette.blueSoft,
   },
   {
+    key: 'highSchool',
     icon: 'business',
-    label: 'Hedef Lisem',
     pick: (s) => s.targetHighSchool,
     accentColor: DetailAccent,
     softColor: Palette.goldSoft,
   },
   {
+    key: 'university',
     icon: 'school',
-    label: 'Hedef Üniversitem',
     pick: (s) => s.targetUniversity,
     accentColor: Accent,
     softColor: Palette.surfaceHi,
   },
   {
+    key: 'department',
     icon: 'book',
-    label: 'Hedef Bölümüm',
     pick: (s) => s.targetDepartment,
     accentColor: Palette.green,
     softColor: Palette.greenSoft,
@@ -83,6 +85,7 @@ const DREAM_ITEMS: DreamMeta[] = [
 export default function Profile() {
   const router = useRouter();
   const student = useStudent();
+  const { dict } = useI18n();
   const { refresh } = useSession();
   const { showError } = useErrorDialog();
   const { isPro, presentPaywall } = useSubscription();
@@ -145,29 +148,62 @@ export default function Profile() {
 
   // Kademeye göre hedefler: Ortaokul için Lise ve Meslek, Lise için Üniversite, Bölüm ve Meslek
   const dreams = useMemo(() => {
+    const labelMap: Record<DreamMeta['key'], string> = {
+      career: dict.profile.dreamCareer,
+      highSchool: dict.profile.dreamHighSchool,
+      university: dict.profile.dreamUniversity,
+      department: dict.profile.dreamDepartment,
+    };
     return DREAM_ITEMS.filter((item) => {
       // Sınava hazırlanmayan kullanıcıda okul hedefi yok.
-      if (noExam && item.label !== 'Hedef Mesleğim') {
+      if (noExam && item.key !== 'career') {
         return false;
       }
-      if (isLgs && (item.label === 'Hedef Üniversitem' || item.label === 'Hedef Bölümüm')) {
+      if (isLgs && (item.key === 'university' || item.key === 'department')) {
         return false;
       }
-      if (!isLgs && item.label === 'Hedef Lisem') {
+      if (!isLgs && item.key === 'highSchool') {
         return false;
       }
       return true;
     })
-      .map((item) => ({ ...item, value: item.pick(student) }))
+      .map((item) => ({ ...item, label: labelMap[item.key], value: item.pick(student) }))
       .filter((item) => item.value && item.value.trim().length > 0);
-  }, [isLgs, noExam, student]);
+  }, [isLgs, noExam, student, dict]);
 
-  const discipline = student.disciplineMeaning ?? [];
-  const motivation = student.motivationSources ?? [];
+  const discipline = (student.disciplineMeaning ?? []).map((item) => {
+    const idx = DISCIPLINE_MEANINGS.indexOf(item);
+    return idx >= 0 ? dict.onboarding.disciplineOptions[idx] : item;
+  });
+  const motivation = (student.motivationSources ?? []).map((item) => {
+    const idx = MOTIVATIONS.indexOf(item);
+    return idx >= 0 ? dict.onboarding.motivationOptions[idx] : item;
+  });
 
   // Seviye ve XP Hesaplaması (gamification kuralları)
   const xp = student.xp || 0;
   const levelInfo = useMemo(() => getLevelInfo(xp), [xp]);
+  const localizedLevelTitle = dict.profile.levelTitles[levelInfo.level - 1] ?? levelInfo.title;
+  const statsRoute = noExam ? '/student/stats' : '/stats';
+  const nextQuestionLabel = nextProfileQuestion
+    ? nextProfileQuestion === 'goal'
+      ? dict.profile.focusPurposeTitle
+      : nextProfileQuestion === 'disciplineMeaning'
+        ? dict.profile.fieldDiscipline
+        : nextProfileQuestion === 'motivation'
+          ? dict.profile.fieldMotivation
+          : nextProfileQuestion === 'commitmentDuration'
+            ? dict.profile.fieldCommitment
+            : nextProfileQuestion === 'career'
+              ? dict.profile.dreamCareer
+              : nextProfileQuestion === 'highSchool'
+                ? dict.profile.dreamHighSchool
+                : nextProfileQuestion === 'university'
+                  ? dict.profile.dreamUniversity
+                  : nextProfileQuestion === 'department'
+                    ? dict.profile.dreamDepartment
+                    : PROFILE_QUESTION_LABEL[nextProfileQuestion]
+    : '';
 
   const gamificationState = student.gamification;
   const decayWarning = gamificationState?.decayWarning;
@@ -181,8 +217,8 @@ export default function Profile() {
       }
     >
       <ScreenHeader
-        title="Profilim"
-        subtitle="Öğrenci kimliğin, hedeflerin ve başarın"
+        title={dict.profile.title}
+        subtitle={dict.profile.subtitle}
         left={<MenuButton />}
         right={<NotificationBell />}
       />
@@ -220,7 +256,7 @@ export default function Profile() {
               <View style={styles.characterTitleChip}>
                 <Ionicons name="sparkles" size={13} color={DetailAccent} />
                 <Typography.SmallStrong color={DetailAccent}>
-                  {levelInfo.title}
+                  {localizedLevelTitle}
                 </Typography.SmallStrong>
                 <Ionicons name="chevron-forward" size={12} color={DetailAccent} />
               </View>
@@ -228,14 +264,18 @@ export default function Profile() {
 
             <View style={styles.heroPillsRow}>
               {student.grade ? (
-                <Pill label={gradeDisplayLabel(student.grade) ?? student.grade} color={Accent} icon="school-outline" />
+                <Pill
+                  label={gradeDisplayLabel(student.grade, student.goal) ?? dict.profile.personalFocus}
+                  color={Accent}
+                  icon="school-outline"
+                />
               ) : null}
 
               {student.streak > 0 ? (
                 <View style={styles.streakBadge}>
                   <Ionicons name="flame" size={14} color={DetailAccent} />
                   <Typography.SmallStrong color={DetailAccent}>
-                    {student.streak} Günlük Seri
+                    {fmt(dict.profile.streakDaysBadge, { n: student.streak })}
                   </Typography.SmallStrong>
                 </View>
               ) : null}
@@ -244,7 +284,7 @@ export default function Profile() {
                 <View style={styles.starBadge}>
                   <Ionicons name="star" size={12} color={Palette.gold} />
                   <Typography.Tiny color={Palette.gold} weight="bold">
-                    {levelInfo.stars} Yıldız
+                    {fmt(dict.profile.starsBadge, { n: levelInfo.stars })}
                   </Typography.Tiny>
                 </View>
               ) : null}
@@ -261,7 +301,7 @@ export default function Profile() {
                   <View style={styles.proUpgradeBadge}>
                     <Ionicons name="diamond-outline" size={11} color={Accent} />
                     <Typography.Tiny color={Accent} weight="bold">
-                      {"Pro'ya Geç"}
+                      {dict.profile.upgradePro}
                     </Typography.Tiny>
                   </View>
                 </PressScale>
@@ -291,12 +331,12 @@ export default function Profile() {
               <View style={styles.levelTitleWrap}>
                 <Ionicons name="trophy-outline" size={14} color={DetailAccent} />
                 <Typography.SmallStrong color={Palette.text} numberOfLines={1}>
-                  Seviye {levelInfo.level} · {levelInfo.title}
+                  {fmt(dict.profile.levelPrefix, { n: levelInfo.level })} · {localizedLevelTitle}
                 </Typography.SmallStrong>
               </View>
               <Typography.Tiny color={Palette.textDim} numberOfLines={1}>
                 {levelInfo.isMaxLevel && levelInfo.stars >= 3
-                  ? 'Efsane Zirve'
+                  ? dict.profile.maxLevelBadge
                   : `${levelInfo.currentLevelXp}/${levelInfo.nextLevelXp - levelInfo.floorXp} XP`}
               </Typography.Tiny>
             </View>
@@ -310,10 +350,10 @@ export default function Profile() {
         </PressScale>
 
         {/* Profilimi Düzenle: İlk Kurulum'daki ve sonradan cevaplanan bilgiler */}
-        <PressScale onPress={() => router.push('/profile-edit')} scaleTo={0.98} accessibilityLabel="Profilimi Düzenle">
+        <PressScale onPress={() => router.push('/profile-edit')} scaleTo={0.98} accessibilityLabel={dict.profile.editProfile}>
           <View style={styles.editProfileBtn}>
             <Ionicons name="create-outline" size={17} color={Accent} />
-            <Typography.SmallStrong color={Accent}>Profilimi Düzenle</Typography.SmallStrong>
+            <Typography.SmallStrong color={Accent}>{dict.profile.editProfile}</Typography.SmallStrong>
           </View>
         </PressScale>
       </Card>
@@ -331,9 +371,12 @@ export default function Profile() {
               <Ionicons name="person-add" size={20} color={DetailAccent} />
             </View>
             <View style={styles.reportsInfo}>
-              <Typography.BodyStrong color={Palette.text}>Profilini Tamamla</Typography.BodyStrong>
+              <Typography.BodyStrong color={Palette.text}>{dict.profile.completeProfileTitle}</Typography.BodyStrong>
               <Typography.Tiny color={Palette.textDim}>
-                {`%${Math.round((profileCompletion.done / Math.max(1, profileCompletion.total)) * 100)} tamam · Sıradaki: ${PROFILE_QUESTION_LABEL[nextProfileQuestion]}`}
+                {fmt(dict.profile.completeProfileSub, {
+                  pct: Math.round((profileCompletion.done / Math.max(1, profileCompletion.total)) * 100),
+                  next: nextQuestionLabel,
+                })}
               </Typography.Tiny>
               <View style={styles.profileCompletionBar}>
                 <ProgressBar
@@ -361,10 +404,10 @@ export default function Profile() {
               </View>
               <View style={styles.flex}>
                 <Typography.BodyStrong color={Palette.text}>
-                  Koçum Pro Avantajları
+                  {dict.profile.proBannerTitle}
                 </Typography.BodyStrong>
                 <Typography.Tiny color={Palette.textDim}>
-                  Sınırsız yapay zeka koçluğu, reklamsız deneyim ve aylık 60 adet görsel soru çözümü.
+                  {noExam ? dict.profile.proBannerDescFocus : dict.profile.proBannerDescExam}
                 </Typography.Tiny>
               </View>
               <Ionicons name="chevron-forward" size={18} color={Palette.textFaint} />
@@ -377,19 +420,19 @@ export default function Profile() {
       <View style={styles.section}>
         <View style={styles.sectionHeaderRow}>
           <Typography.Section color={Palette.text}>
-            Haftalık Performans
+            {dict.profile.weeklyPerformance}
           </Typography.Section>
-          <PressScale onPress={() => router.push('/stats')} scaleTo={0.96}>
+          <PressScale onPress={() => router.push(statsRoute)} scaleTo={0.96}>
             <View style={styles.sectionAction}>
               <Typography.SmallStrong color={DetailAccent}>
-                Tüm Raporlar
+                {dict.profile.allReports}
               </Typography.SmallStrong>
               <Ionicons name="chevron-forward" size={14} color={DetailAccent} />
             </View>
           </PressScale>
         </View>
 
-        <PressScale onPress={() => router.push('/stats')} scaleTo={0.99}>
+        <PressScale onPress={() => router.push(statsRoute)} scaleTo={0.99}>
           <View style={styles.bentoGrid}>
             {/* Bento Kutu 1: Toplam XP */}
             <Card style={styles.bentoCard}>
@@ -400,7 +443,7 @@ export default function Profile() {
                 {xp}
               </Typography.Section>
               <Typography.Tiny color={Palette.textDim}>
-                Toplam XP
+                {dict.profile.totalXp}
               </Typography.Tiny>
             </Card>
 
@@ -413,7 +456,7 @@ export default function Profile() {
                 {humanDuration((summary?.weekMinutes ?? 0) * 60)}
               </Typography.Section>
               <Typography.Tiny color={Palette.textDim}>
-                Odak Süresi
+                {dict.profile.focusTime}
               </Typography.Tiny>
             </Card>
 
@@ -426,7 +469,7 @@ export default function Profile() {
                 {summary?.tasksDone ?? 0}/{summary?.tasksTotal ?? 0}
               </Typography.Section>
               <Typography.Tiny color={Palette.textDim}>
-                Görev Başarısı
+                {dict.profile.taskSuccess}
               </Typography.Tiny>
             </Card>
           </View>
@@ -434,17 +477,17 @@ export default function Profile() {
       </View>
 
       {/* Raporlar & Analizler Geçiş Kartı */}
-      <PressScale onPress={() => router.push('/stats')} scaleTo={0.98}>
+      <PressScale onPress={() => router.push(statsRoute)} scaleTo={0.98}>
         <Card style={styles.reportsBanner}>
           <View style={styles.reportsIconBox}>
             <Ionicons name="stats-chart" size={20} color={DetailAccent} />
           </View>
           <View style={styles.reportsInfo}>
             <Typography.BodyStrong color={Palette.text}>
-              Çalışma Raporları & Analizler
+              {dict.profile.reportsCardTitle}
             </Typography.BodyStrong>
             <Typography.Tiny color={Palette.textDim}>
-              Konu eksikleri, haftalık odak ve net başarı grafikleri
+              {noExam ? dict.profile.reportsCardDescFocus : dict.profile.reportsCardDescExam}
             </Typography.Tiny>
           </View>
           <View style={styles.reportsArrowCircle}>
@@ -461,11 +504,11 @@ export default function Profile() {
               <Ionicons name="compass" size={16} color={DetailAccent} />
             </View>
             <Typography.Caption color={DetailAccent} weight="bold" style={styles.goalEyebrow}>
-              EN BÜYÜK HEDEFİM
+              {noExam ? dict.profile.focusGoalEyebrow : dict.profile.biggestGoalEyebrow}
             </Typography.Caption>
           </View>
           <Typography.Section color={Palette.text} style={styles.goalText}>
-            {student.goal}
+            {noExam ? (gradeDisplayLabel(student.grade, student.goal) ?? student.goal) : student.goal}
           </Typography.Section>
         </Card>
       ) : null}
@@ -474,12 +517,12 @@ export default function Profile() {
       {dreams.length > 0 ? (
         <View style={styles.section}>
           <Typography.Section color={Palette.text}>
-            Gelecek Hayallerim
+            {dict.profile.futureDreamsTitle}
           </Typography.Section>
 
           <View style={styles.dreamsGrid}>
             {dreams.map((item) => (
-              <Card key={item.label} style={styles.dreamCard}>
+              <Card key={item.key} style={styles.dreamCard}>
                 <View style={[styles.dreamIconBox, { backgroundColor: item.softColor }]}>
                   <Ionicons name={item.icon} size={18} color={item.accentColor} />
                 </View>
@@ -501,7 +544,7 @@ export default function Profile() {
       {discipline.length > 0 || motivation.length > 0 ? (
         <View style={styles.section}>
           <Typography.Section color={Palette.text}>
-            Çalışma Pusulam
+            {dict.profile.studyCompassTitle}
           </Typography.Section>
 
           <Card style={styles.compassCard}>
@@ -510,7 +553,7 @@ export default function Profile() {
                 <View style={styles.compassSubhead}>
                   <Ionicons name="shield-checkmark-outline" size={15} color={Accent} />
                   <Typography.SmallStrong color={Palette.text}>
-                    Disiplin Benim İçin
+                    {dict.profile.disciplineForMe}
                   </Typography.SmallStrong>
                 </View>
                 <View style={styles.pillsWrap}>
@@ -530,7 +573,7 @@ export default function Profile() {
                 <View style={styles.compassSubhead}>
                   <Ionicons name="star-outline" size={15} color={DetailAccent} />
                   <Typography.SmallStrong color={Palette.text}>
-                    Beni Motive Edenler
+                    {dict.profile.whatMotivatesMe}
                   </Typography.SmallStrong>
                 </View>
                 <View style={styles.pillsWrap}>
@@ -552,12 +595,12 @@ export default function Profile() {
               <View style={[styles.shortcutIconBox, { backgroundColor: Palette.surfaceHi }]}>
                 <Ionicons name="settings-outline" size={18} color={Palette.text} />
               </View>
-              <View>
+              <View style={styles.flex}>
                 <Typography.BodyStrong color={Palette.text}>
-                  Hesap & Tercihler
+                  {dict.profile.accountPrefsTitle}
                 </Typography.BodyStrong>
                 <Typography.Tiny color={Palette.textDim}>
-                  Bildirimler, parola ve sınav sayacı ayarları
+                  {noExam ? dict.profile.accountPrefsSubFocus : dict.profile.accountPrefsSubExam}
                 </Typography.Tiny>
               </View>
             </View>
@@ -573,12 +616,12 @@ export default function Profile() {
               <View style={[styles.shortcutIconBox, { backgroundColor: Palette.surfaceHi }]}>
                 <Ionicons name="help-circle-outline" size={18} color={Palette.text} />
               </View>
-              <View>
+              <View style={styles.flex}>
                 <Typography.BodyStrong color={Palette.text}>
-                  Yardım & Destek
+                  {dict.profile.helpSupportTitle}
                 </Typography.BodyStrong>
                 <Typography.Tiny color={Palette.textDim}>
-                  Sık sorulan sorular ve kullanım rehberi
+                  {dict.profile.helpSupportSub}
                 </Typography.Tiny>
               </View>
             </View>
@@ -601,10 +644,10 @@ export default function Profile() {
             <View style={styles.modalHeader}>
               <View style={styles.modalTitleBlock}>
                 <Typography.Title color={Palette.text}>
-                  Seviye Yolculuğu
+                  {dict.profile.journeyTitle}
                 </Typography.Title>
                 <Typography.Tiny color={Palette.textDim}>
-                  Sınav hazırlık maratonunda her basamak yeni bir unvan kazandırır
+                  {dict.profile.journeySubtitle}
                 </Typography.Tiny>
               </View>
               <PressScale onPress={() => setInternalJourneyOpen(false)} scaleTo={0.9}>
@@ -622,6 +665,7 @@ export default function Profile() {
                 const isCurrent = def.level === levelInfo.level;
                 const isUnlocked = xp >= def.cumulativeXp;
                 const charImg = LEVEL_CHARACTERS[def.level] || LEVEL_CHARACTERS[1];
+                const defTitle = dict.profile.levelTitles[def.level - 1] ?? def.title;
 
                 return (
                   <View
@@ -653,12 +697,12 @@ export default function Profile() {
                         <Typography.BodyStrong
                           color={isCurrent ? DetailAccent : Palette.text}
                         >
-                          Seviye {def.level} · {def.title}
+                          {fmt(dict.profile.levelPrefix, { n: def.level })} · {defTitle}
                         </Typography.BodyStrong>
                         {isCurrent ? (
                           <View style={styles.currentBadge}>
                             <Typography.Tiny color={OnColor} weight="bold">
-                              Aktif
+                              {dict.profile.activeBadge}
                             </Typography.Tiny>
                           </View>
                         ) : isUnlocked ? (
@@ -675,16 +719,13 @@ export default function Profile() {
                           />
                         )}
                       </View>
-                      <Typography.Tiny color={Palette.textDim}>
-                        {def.stage}
-                      </Typography.Tiny>
                       <Typography.Tiny
                         color={isUnlocked ? DetailAccent : Palette.textDim}
                         weight="bold"
                       >
                         {def.cumulativeXp === 0
-                          ? 'Başlangıç'
-                          : `${def.cumulativeXp.toLocaleString('tr-TR')} XP`}
+                          ? dict.profile.startBadge
+                          : `${def.cumulativeXp.toLocaleString()} XP`}
                       </Typography.Tiny>
                     </View>
                   </View>
@@ -694,36 +735,24 @@ export default function Profile() {
               {/* Kurallar Özeti Kartı */}
               <View style={styles.rulesCard}>
                 <Typography.SmallStrong color={Palette.text}>
-                  XP Kazanım & Savunma Kuralları
+                  {dict.profile.xpRulesTitle}
                 </Typography.SmallStrong>
                 <View style={styles.ruleItem}>
                   <Ionicons name="time" size={14} color={DetailAccent} />
                   <Typography.Tiny color={Palette.textDim} style={styles.ruleText}>
-                    Odaklanma: 25 dk Pomodoro = {Rules.xpPerPomodoro} XP (Maks: {Rules.maxDailyPomodoroXp} XP/gün)
-                  </Typography.Tiny>
-                </View>
-                <View style={styles.ruleItem}>
-                  <Ionicons name="checkbox" size={14} color={Palette.green} />
-                  <Typography.Tiny color={Palette.textDim} style={styles.ruleText}>
-                    Görev ve Soru: Günlük hedef = {Rules.xpPerQuestionTarget} XP, Hata analizi = {Rules.xpPerErrorAnalysis} XP
+                    {fmt(dict.profile.xpRuleFocus, { xp: Rules.xpPerPomodoro, max: Rules.maxDailyPomodoroXp })}
                   </Typography.Tiny>
                 </View>
                 <View style={styles.ruleItem}>
                   <Ionicons name="flame" size={14} color={DetailAccent} />
                   <Typography.Tiny color={Palette.textDim} style={styles.ruleText}>
-                    Giriş & Streak: Günlük check-in = {Rules.xpDailyCheckin} XP (7 gün+ %10, 30 gün+ %20 bonus)
-                  </Typography.Tiny>
-                </View>
-                <View style={styles.ruleItem}>
-                  <Ionicons name="trophy" size={14} color={Palette.gold} />
-                  <Typography.Tiny color={Palette.textDim} style={styles.ruleText}>
-                    Haftalık Deneme: {Rules.xpBonusTrialExam} XP, 7 Gün Seri Bonusu: {Rules.xpBonusStreak7} XP
+                    {fmt(dict.profile.xpRuleStreak, { checkin: Rules.xpDailyCheckin, bonus: Rules.xpBonusStreak7 })}
                   </Typography.Tiny>
                 </View>
                 <View style={styles.ruleItem}>
                   <Ionicons name="shield-checkmark" size={14} color={Palette.blue} />
                   <Typography.Tiny color={Palette.textDim} style={styles.ruleText}>
-                    Günlük Tavan: Maksimum {Rules.dailyHardCap} XP/gün. Seviye 10 Şampiyonluk Kalkanı ve erime koruması devrededir.
+                    {fmt(dict.profile.xpRuleCap, { cap: Rules.dailyHardCap })}
                   </Typography.Tiny>
                 </View>
               </View>

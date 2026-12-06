@@ -90,6 +90,10 @@ export async function triggerPlayReviewOnLeaveAiCoach(): Promise<void> {
   notify(true);
 }
 
+export function isPlayReviewPromptVisible(): boolean {
+  return currentVisible;
+}
+
 export async function dismissPlayReviewPrompt(): Promise<void> {
   notify(false);
   await savePlayReviewState({ lastDismissedAt: new Date().toISOString() });

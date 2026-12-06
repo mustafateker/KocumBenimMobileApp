@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { getActiveLocale, getDict } from '@/i18n';
 import { OnColor, Palette, Radius, Space } from '@/theme/tokens';
 
 /**
@@ -21,40 +22,36 @@ export function CrashScreen({
   stack?: string | null;
   onRetry?: () => void;
 }) {
+  const e = getDict(getActiveLocale()).errors;
   return (
     <View style={styles.root}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.iconBox}>
           <Ionicons name="alert-circle-outline" size={52} color={Palette.pink} />
         </View>
-        <Text style={styles.title}>Bir şeyler ters gitti</Text>
-        <Text style={styles.subtitle}>
-          Uygulama beklenmedik bir hatayla karşılaştı. Aşağıdaki kodu destekle paylaşırsan sorunu
-          hızlıca bulabiliriz.
-        </Text>
+        <Text style={styles.title}>{e.crashTitle}</Text>
+        <Text style={styles.subtitle}>{e.crashSubtitle}</Text>
 
         <View style={styles.codeBox}>
-          <Text style={styles.codeLabel}>HATA KODU</Text>
+          <Text style={styles.codeLabel}>{e.crashCodeLabel}</Text>
           <Text style={styles.code}>{code}</Text>
           <Text style={styles.message}>{message}</Text>
         </View>
 
         {stack ? (
           <View style={styles.stackBox}>
-            <Text style={styles.codeLabel}>TEKNİK DETAY</Text>
+            <Text style={styles.codeLabel}>{e.crashTechLabel}</Text>
             <Text style={styles.stack}>{stack.slice(0, 2000)}</Text>
           </View>
         ) : null}
 
         {onRetry ? (
           <Pressable onPress={onRetry} style={styles.button}>
-            <Text style={styles.buttonLabel}>Tekrar dene</Text>
+            <Text style={styles.buttonLabel}>{e.retry}</Text>
           </Pressable>
         ) : null}
 
-        <Text style={styles.hint}>
-          Bu hata Ayarlar → Hata Kayıtları ekranına da kaydedildi.
-        </Text>
+        <Text style={styles.hint}>{e.crashHint}</Text>
       </ScrollView>
     </View>
   );

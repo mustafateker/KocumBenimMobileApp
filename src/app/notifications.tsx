@@ -6,6 +6,7 @@ import { StyleSheet, View } from 'react-native';
 import { PressScale } from '@/components/button';
 import { Screen, ScreenHeader } from '@/components/screen';
 import { Card, EmptyState, IconBubble, Txt } from '@/components/ui';
+import { useI18n } from '@/i18n';
 import { getNotifications, markNotificationRead } from '@/lib/api';
 import { logHandledError } from '@/lib/crash-reporter';
 import { relativeTime } from '@/lib/date';
@@ -39,6 +40,7 @@ const DEFAULT_META: { icon: React.ComponentProps<typeof Ionicons>['name']; color
 
 export default function Notifications() {
   const student = useStudent();
+  const { dict } = useI18n();
   const { showError } = useErrorDialog();
   const router = useRouter();
   const {
@@ -96,16 +98,16 @@ export default function Notifications() {
   return (
     <Screen tint={Accent}>
       <ScreenHeader
-        title="Bildirimler"
-        subtitle="Görevlerin ve uygulama duyuruların"
+        title={dict.notifications.title}
+        subtitle={dict.notifications.subtitle}
         onBack={() => (router.canGoBack() ? router.back() : router.replace('/student'))}
       />
 
       {notifications.length === 0 && !curriculumReminderNeeded ? (
         <EmptyState
           icon="notifications-outline"
-          title="Henüz bildirim yok"
-          subtitle="Koçun sana yeni bir ödev atadığında ya da bir sorunu cevapladığında burada göreceksin."
+          title={dict.notifications.emptyTitle}
+          subtitle={dict.notifications.emptyDesc}
           color={DetailAccent}
         />
       ) : (

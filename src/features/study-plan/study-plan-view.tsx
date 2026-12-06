@@ -14,7 +14,10 @@ import { MonthCalendar, type DayMarker } from '@/features/study-plan/month-calen
 import { PLAN_KIND_ICON, PlanItemSheet } from '@/features/study-plan/plan-item-sheet';
 import { buildPlanFormOptions } from '@/features/study-plan/plan-options';
 import { syncStudyPlanReminders } from '@/features/study-plan/plan-reminders';
+import { fmt, useI18n } from '@/i18n';
+import { preloadInterstitialAd, showInterstitialIfEligible } from '@/lib/ads';
 import { isNoExamStudent } from '@/lib/student-mode';
+import { useSubscription } from '@/lib/subscription';
 import {
   addDaysToKey,
   createPlanItem,
@@ -52,6 +55,8 @@ function textOn(color: string): string {
 
 export function StudyPlanView({ student, asTab = false }: { student: Student; asTab?: boolean }) {
   const router = useRouter();
+  const { dict } = useI18n();
+  const { isPro } = useSubscription();
   const todayKey = toDateKey(new Date());
   const isYks = isYksStudent(student.grade);
   const noExam = isNoExamStudent(student.grade);
@@ -70,6 +75,7 @@ export function StudyPlanView({ student, asTab = false }: { student: Student; as
   useFocusEffect(
     useCallback(() => {
       let active = true;
+      preloadInterstitialAd(isPro);
       // Odak ekranından dönünce plan değişmiş olabilir (başladı, süre, bitti):
       // yeniden okunana kadar eski listeyle kayıt yapılmaz.
       loadedRef.current = false;
@@ -85,7 +91,7 @@ export function StudyPlanView({ student, asTab = false }: { student: Student; as
       return () => {
         active = false;
       };
-    }, [student.id, isYks])
+    }, [student.id, isYks, isPro])
   );
 
   const update = useCallback(
@@ -192,16 +198,22 @@ export function StudyPlanView({ student, asTab = false }: { student: Student; as
       }
       closeSheet();
       if (draft.date !== selectedKey) goToDate(draft.date);
+      // Manuel plan kaydi bittikten sonra ucretsiz kullanicida gecis/video reklam goster
+      if (!isPro) {
+        setTimeout(() => {
+          void showInterstitialIfEligible('plan_save', false, { bypassCooldown: true });
+        }, 400);
+      }
     },
-    [sheet.editing, update, closeSheet, selectedKey, goToDate]
+    [sheet.editing, update, closeSheet, selectedKey, goToDate, isPro]
   );
 
   const handleDelete = useCallback(
     (item: StudyPlanItem) => {
-      Alert.alert('Planı sil', `"${planItemTitle(item)}" planı silinsin mi?`, [
-        { text: 'Vazgeç', style: 'cancel' },
+      Alert.alert(dict.plan.deletePlanTitle, fmt(dict.plan.deletePlanMsg, { title: planItemTitle(item) }), [
+        { text: dict.common.cancel, style: 'cancel' },
         {
-          text: 'Sil',
+          text: dict.common.delete,
           style: 'destructive',
           onPress: () => {
             update((list) => list.filter((i) => i.id !== item.id));
@@ -210,20 +222,7 @@ export function StudyPlanView({ student, asTab = false }: { student: Student; as
         },
       ]);
     },
-    [update, closeSheet]
-  );
-
-  const toggleDone = useCallback(
-    (item: StudyPlanItem) => {
-      const nowDone = !item.done;
-      update((list) =>
-        list.map((i) => (i.id === item.id ? { ...i, done: nowDone, doneAt: nowDone ? new Date().toISOString() : null } : i))
-      );
-      if (nowDone && Platform.OS !== 'web') {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      }
-    },
-    [update]
+    [update, closeSheet, dict]
   );
 
   const moveUnfinishedToNextDay = useCallback(() => {
@@ -264,19 +263,24 @@ export function StudyPlanView({ student, asTab = false }: { student: Student; as
     [openDuoInvite]
   );
 
-  const isPastDay = selectedKey < todayKey;
   const isToday = selectedKey === todayKey;
 
   const daySubtitle =
     dayItems.length === 0
-      ? 'Henüz plan yok'
-      : `${dayDone}/${dayItems.length} plan tamamlandı · ${formatMinutes(dayPlannedMinutes)} odak · Bu hafta ${week.done}/${week.total}`;
+      ? dict.plan.noPlanYet
+      : fmt(dict.plan.completedSummary, {
+          done: dayDone,
+          total: dayItems.length,
+          focus: formatMinutes(dayPlannedMinutes),
+          wDone: week.done,
+          wTotal: week.total,
+        });
 
   return (
     <Screen tint={Accent}>
       <ScreenHeader
-        title="Çalışma Planım"
-        subtitle={noExam ? 'Günlük çalışmanı pomodoro ile planla' : 'Takvimden gün seç, o günün planını oluştur'}
+        title={dict.plan.title}
+        subtitle={noExam ? dict.plan.subtitleFocus : dict.plan.subtitle}
         left={asTab ? <MenuButton /> : undefined}
         right={asTab ? <NotificationBell /> : undefined}
         onBack={asTab ? undefined : () => (router.canGoBack() ? router.back() : router.replace('/student'))}
@@ -295,12 +299,12 @@ export function StudyPlanView({ student, asTab = false }: { student: Student; as
 
       <View style={styles.dayHead}>
         <View style={styles.flex}>
-          <Txt variant="section">{isToday ? `Bugün · ${formatPlanDate(selectedKey)}` : formatPlanDate(selectedKey)}</Txt>
+          <Txt variant="section">{isToday ? `${dict.common.today} · ${formatPlanDate(selectedKey)}` : formatPlanDate(selectedKey)}</Txt>
           <Txt variant="tiny" color={Palette.textDim} numberOfLines={2}>
             {daySubtitle}
           </Txt>
         </View>
-        <PressScale onPress={openAdd} scaleTo={0.9} hitSlop={8} accessibilityLabel="Bu güne plan oluştur">
+        <PressScale onPress={openAdd} scaleTo={0.9} hitSlop={8} accessibilityLabel={dict.plan.addForDayBtn}>
           <View style={styles.addRound}>
             <Ionicons name="add" size={22} color={OnColor} />
           </View>
@@ -317,16 +321,12 @@ export function StudyPlanView({ student, asTab = false }: { student: Student; as
             <Ionicons name="calendar-number-outline" size={28} color={Accent} />
           </View>
           <Txt variant="bodyStrong" center>
-            Henüz plan yok
+            {dict.plan.emptyTitle}
           </Txt>
           <Txt variant="small" color={Palette.textDim} center>
-            {isPastDay
-              ? 'Bu güne plan eklenmemiş. İstersen geçmiş çalışmanı da ekleyebilirsin.'
-              : noExam
-                ? 'Bu gün ne üzerinde çalışacağını yaz; Koçum oturumlarını ve molalarını ayarlasın.'
-                : 'Konu çalışması, soru çözümü ya da deneme ekle; Koçum oturumlarını ve molalarını ayarlasın.'}
+            {noExam ? dict.plan.emptyFocusDesc : dict.plan.emptyExamDesc}
           </Txt>
-          <NeonButton label="Plan Oluştur" icon="add" color={Accent} onPress={openAdd} full />
+          <NeonButton label={dict.plan.createBtn} icon="add" color={Accent} onPress={openAdd} full />
         </Card>
       ) : (
         <View style={styles.list}>
@@ -334,7 +334,6 @@ export function StudyPlanView({ student, asTab = false }: { student: Student; as
             <PlanItemCard
               key={item.id}
               item={item}
-              onToggle={() => toggleDone(item)}
               onEdit={() => openEdit(item)}
               onStart={() => startFocus(item)}
               onStartDuo={() => startDuo(item)}
@@ -346,13 +345,13 @@ export function StudyPlanView({ student, asTab = false }: { student: Student; as
               <View style={styles.moveRow}>
                 <Ionicons name="arrow-forward-circle-outline" size={18} color={Palette.textDim} />
                 <Txt variant="smallStrong" color={Palette.textDim}>
-                  {`Bitmeyen ${pendingCount} planı ertesi güne taşı`}
+                  {fmt(dict.plan.moveUnfinished, { count: pendingCount })}
                 </Txt>
               </View>
             </PressScale>
           ) : null}
 
-          <NeonButton label="Bu Güne Plan Ekle" icon="add" color={Accent} onPress={openAdd} full />
+          <NeonButton label={dict.plan.addForDayBtn} icon="add" color={Accent} onPress={openAdd} full />
         </View>
       )}
 
@@ -378,23 +377,22 @@ export function StudyPlanView({ student, asTab = false }: { student: Student; as
 
 /**
  * Tek plan kartı: solda planın rengiyle şerit, renkli ikon, başlık, oturum
- * tekniği, plandan yapılan odak süresi ve "Başla". Karta dokununca düzenlenir,
- * yuvarlağa dokununca elle tamamlandı işaretlenir.
+ * tekniği, plandan yapılan odak süresi ve "Başla". Karta dokununca düzenlenir;
+ * plan yalnızca odak oturumu bitirildiğinde tamamlandı olarak işaretlenir.
  */
 const PlanItemCard = React.memo(function PlanItemCard({
   item,
-  onToggle,
   onEdit,
   onStart,
   onStartDuo,
 }: {
   item: StudyPlanItem;
-  onToggle: () => void;
   onEdit: () => void;
   onStart: () => void;
   /** Arkadaşla Beraber Odak daveti. */
   onStartDuo: () => void;
 }) {
+  const { dict } = useI18n();
   const color = planColor(item);
   const title = planItemTitle(item);
   const meta = planItemMeta(item);
@@ -430,16 +428,11 @@ const PlanItemCard = React.memo(function PlanItemCard({
           </View>
         </PressScale>
 
-        <PressScale
-          onPress={onToggle}
-          scaleTo={0.88}
-          hitSlop={8}
-          accessibilityLabel={item.done ? 'Tamamlanmadı olarak işaretle' : 'Tamamlandı olarak işaretle'}
-        >
-          <View style={[styles.check, item.done ? styles.checkDone : styles.checkEmpty]}>
-            {item.done ? <Ionicons name="checkmark" size={18} color={OnColor} /> : null}
+        {item.done ? (
+          <View style={[styles.check, styles.checkDone]} accessibilityLabel="Tamamlandı">
+            <Ionicons name="checkmark" size={18} color={OnColor} />
           </View>
-        </PressScale>
+        ) : null}
       </View>
 
       <View style={styles.itemBottom}>
@@ -475,17 +468,17 @@ const PlanItemCard = React.memo(function PlanItemCard({
               <View style={[styles.duoBtn, { borderColor: color }]}>
                 <Ionicons name="people-outline" size={13} color={Palette.text} />
                 <Txt variant="tiny" color={Palette.text}>
-                  Beraber
+                  {dict.plan.duoBtn}
                 </Txt>
               </View>
             </PressScale>
           ) : null}
           {!item.done ? (
-            <PressScale onPress={onStart} scaleTo={0.94} hitSlop={6} accessibilityLabel={`${title} planını başlat`}>
+            <PressScale onPress={onStart} scaleTo={0.94} hitSlop={6} accessibilityLabel={`${title} ${dict.plan.startBtn}`}>
               <View style={[styles.startBtn, { backgroundColor: color }]}>
                 <Ionicons name="play" size={12} color={textOn(color)} />
                 <Txt variant="tiny" color={textOn(color)}>
-                  {focused > 0 ? 'Devam Et' : 'Başla'}
+                  {focused > 0 ? dict.plan.resumeBtn : dict.plan.startBtn}
                 </Txt>
               </View>
             </PressScale>

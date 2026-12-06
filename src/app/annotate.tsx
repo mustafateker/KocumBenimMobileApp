@@ -22,15 +22,16 @@ import { AppDialog } from '@/components/app-dialog';
 import { GhostButton, IconButton, NeonButton, PressScale } from '@/components/button';
 import { RewardChoiceModal } from '@/components/reward-choice-modal';
 import { Txt } from '@/components/ui';
+import { useI18n } from '@/i18n';
 import { isRewardedAdReady, preloadRewardedAd, showRewardedAd } from '@/lib/ads';
 import { trackEvent } from '@/lib/analytics';
-import { createQuestion, getQuestions } from '@/lib/api';
+import { createQuestion } from '@/lib/api';
 import { logHandledError } from '@/lib/crash-reporter';
 import { getSubjectNamesForGrade } from '@/lib/maarif-curriculum';
 import { discardPhoto, localImageUri } from '@/lib/photo-store';
 import { useSession, useStudent } from '@/lib/session';
-import { ProOfferHost, useSubscription } from '@/lib/subscription';
-import type { CanvasItem, Question } from '@/lib/types';
+import { useSubscription } from '@/lib/subscription';
+import type { CanvasItem } from '@/lib/types';
 import {
   FREE_DAILY_AD_QUESTION_LIMIT,
   canAskQuestion,
@@ -57,27 +58,8 @@ const MONTHLY_LIMIT_ERROR = {
 const waitForModalDismiss = () =>
   Platform.OS === 'ios' ? new Promise((r) => setTimeout(r, 300)) : Promise.resolve();
 
-/** Ogrencinin kendi verisinden kisa kanit: "Bu hafta 4 soru gönderdin, 3 tanesi cevaplandı". */
-function weeklyQuestionProof(list: Question[]): string | null {
-  const since = Date.now() - 7 * 24 * 60 * 60 * 1000;
-  const week = list.filter((q) => Date.parse(q.createdAt) >= since);
-  if (week.length === 0) return null;
-  const answered = week.filter((q) => q.status === 'answered').length;
-  return answered > 0
-    ? `Bu hafta ${week.length} soru gönderdin, ${answered} tanesi cevaplandı`
-    : `Bu hafta ${week.length} soru gönderdin`;
-}
-
-/** Kanit icin soru listesi; ag yavassa sayfayi bekletmeden kanitsiz acilir. */
-async function loadQuestionProof(): Promise<string | null> {
-  const timeout = new Promise<null>((r) => setTimeout(() => r(null), 1500));
-  const proof = getQuestions()
-    .then((list) => (Array.isArray(list) ? weeklyQuestionProof(list) : null))
-    .catch(() => null);
-  return Promise.race([proof, timeout]);
-}
-
 export default function Annotate() {
+  const { dict } = useI18n();
   const router = useRouter();
   const student = useStudent();
   const { refresh } = useSession();
@@ -264,16 +246,9 @@ export default function Annotate() {
     [saving, uri, frame.w, frame.h, items, note, selectedSubject, refresh, router]
   );
 
-  /** Gunluk ucretsiz hak bitti: once baglama ozel fayda sayfasi (A/B), Pro olursa soruyu gonder. */
+  /** Gunluk ucretsiz hak bitti: dogrudan paywall ac, Pro olursa soruyu gonder. */
   const offerProForQuota = useCallback(async () => {
-    const proof = await loadQuestionProof();
-    const upgraded = await openProOffer('question_quota', {
-      title: `Bugünkü ${FREE_DAILY_AD_QUESTION_LIMIT} ücretsiz sorunu kullandın`,
-      subtitle: `Yarın ${FREE_DAILY_AD_QUESTION_LIMIT} hakkın yenilenir. Beklemek istemezsen Pro'yla devam edebilirsin.`,
-      proof,
-      primaryBenefit: 'questions',
-      dismissLabel: 'Yarın devam ederim',
-    });
+    const upgraded = await openProOffer('question_quota');
     if (!upgraded) return;
     const proCheck = await canAskQuestion(true);
     if (!proCheck.allowed) {
@@ -297,12 +272,8 @@ export default function Annotate() {
         return;
       }
 
-      // Reklam hazir degilse ogrenciyi paywall'a itmek yerine soruyu reklamsiz gonder;
-      // gunluk ucretsiz hak yine dusulur.
       if (!isRewardedAdReady()) {
         preloadRewardedAd(false);
-        await submitQuestion('free');
-        return;
       }
 
       setAdNotice(null);
@@ -346,16 +317,16 @@ export default function Annotate() {
     }
 
     if (res.reason === 'dismissed') {
-      setAdNotice('Sorunu gönderebilmek için video reklamı sonuna kadar izlemen gerekiyor.');
+      setAdNotice(dict.misc.watchFullAdNotice);
       setChoiceModalOpen(true);
       return;
     }
 
-    // Reklam acilamadiysa ogrencinin hatasi degil: paywall yerine soruyu reklamsiz gonder.
+    // Reklam yuklenemediyse ucretsiz gecis yerine Pro teklifini ac.
     setChoiceModalOpen(false);
     await waitForModalDismiss();
-    await submitQuestion('free');
-  }, [adLoading, saving, offerProForQuota, submitQuestion]);
+    await offerProForQuota();
+  }, [adLoading, saving, offerProForQuota, submitQuestion, dict.misc.watchFullAdNotice]);
 
   const handleUpgradeAndSend = useCallback(async () => {
     if (adLoading || saving) return;
@@ -578,8 +549,6 @@ export default function Annotate() {
         confirmLabel="Tamam"
         onConfirm={() => setUploadError(null)}
       />
-
-      <ProOfferHost />
     </View>
   );
 }

@@ -5,16 +5,15 @@ import { StyleSheet, View } from 'react-native';
 import { GhostButton } from '@/components/button';
 import { Screen, ScreenHeader } from '@/components/screen';
 import { Card, EmptyState, Pill, Txt } from '@/components/ui';
+import { useI18n } from '@/i18n';
+import { LEGAL_CONTENT, type DiagnosticsCopy } from '@/i18n/legal-content';
 import { clearCrashLog, readCrashLog, type CrashLogEntry } from '@/lib/crash-reporter';
 import { Palette, Radius, Space } from '@/theme/tokens';
 
-/**
- * Hata kayitlari. "Uygulama dumduz kapaniyor, hata kodu yok" sikayetinin
- * karsiligi: her yakalanan hata burada kodu, zamani ve teknik detayiyla
- * duruyor, destekle paylasilabiliyor.
- */
 export default function Diagnostics() {
   const router = useRouter();
+  const { locale } = useI18n();
+  const copy = (LEGAL_CONTENT[locale] ?? LEGAL_CONTENT.en).diagnostics;
   const [entries, setEntries] = useState<CrashLogEntry[]>([]);
 
   const load = useCallback(() => {
@@ -31,33 +30,33 @@ export default function Diagnostics() {
   return (
     <Screen tint={Palette.pink}>
       <ScreenHeader
-        title="Hata Kayıtları"
-        subtitle="Son 25 hata — destekle paylaşmak için"
+        title={copy.title}
+        subtitle={copy.subtitle}
         onBack={() => (router.canGoBack() ? router.back() : router.replace('/student'))}
       />
 
       {entries.length === 0 ? (
         <EmptyState
           icon="shield-checkmark-outline"
-          title="Kayıtlı hata yok"
-          subtitle="Uygulama bir hatayla karşılaşırsa kodu ve detayı burada birikir."
+          title={copy.emptyTitle}
+          subtitle={copy.emptySub}
           color={Palette.green}
         />
       ) : (
         <>
           <View style={styles.list}>
             {entries.map((entry) => (
-              <EntryCard key={entry.id} entry={entry} />
+              <EntryCard key={entry.id} entry={entry} copy={copy} locale={locale} />
             ))}
           </View>
-          <GhostButton label="Kayıtları Temizle" icon="trash-outline" color={Palette.pink} full onPress={clear} />
+          <GhostButton label={copy.clearBtn} icon="trash-outline" color={Palette.pink} full onPress={clear} />
         </>
       )}
     </Screen>
   );
 }
 
-function EntryCard({ entry }: { entry: CrashLogEntry }) {
+function EntryCard({ entry, copy, locale }: { entry: CrashLogEntry; copy: DiagnosticsCopy; locale: string }) {
   const [expanded, setExpanded] = useState(false);
   const color = entry.fatal ? Palette.pink : Palette.gold;
 
@@ -66,7 +65,7 @@ function EntryCard({ entry }: { entry: CrashLogEntry }) {
       <View style={styles.head}>
         <Pill label={entry.code} color={color} icon={entry.fatal ? 'alert-circle' : 'warning'} />
         <Txt variant="tiny" color={Palette.textFaint}>
-          {formatTimestamp(entry.at)}
+          {formatTimestamp(entry.at, locale)}
         </Txt>
       </View>
 
@@ -74,7 +73,7 @@ function EntryCard({ entry }: { entry: CrashLogEntry }) {
 
       {entry.stack ? (
         <Txt variant="tiny" color={Palette.purple} onPress={() => setExpanded((e) => !e)}>
-          {expanded ? 'Detayı gizle' : 'Teknik detayı göster'}
+          {expanded ? copy.hideDetails : copy.showDetails}
         </Txt>
       ) : null}
 
@@ -89,11 +88,10 @@ function EntryCard({ entry }: { entry: CrashLogEntry }) {
   );
 }
 
-/** Kayit zamani — gun/ay saat:dakika. */
-function formatTimestamp(iso: string): string {
+function formatTimestamp(iso: string, locale: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString('tr-TR', {
+  return date.toLocaleString(locale, {
     day: '2-digit',
     month: '2-digit',
     hour: '2-digit',

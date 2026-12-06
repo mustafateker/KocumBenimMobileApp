@@ -1,7 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, View } from 'react-native';
 
+import { fmt, useI18n, type TranslationDict } from '@/i18n';
 import { DAILY_STEP_MINUTES, firstStepPlan, type DailyStep } from '@/lib/activation';
+import { isNoExamStudent } from '@/lib/student-mode';
 import { OnboardingPalette, Palette, Space } from '@/theme/tokens';
 
 import { PressScale } from './button';
@@ -24,68 +26,82 @@ export function FirstStepCard({
   onStartFocus: (minutes: number) => void;
   onSendQuestion: () => void;
 }) {
+  const { dict } = useI18n();
   const plan = firstStepPlan(grade);
+  const noExam = isNoExamStudent(grade);
+  const titleText = noExam ? dict.firstStep.focusSessionTitle : plan.subject;
   return (
     <View style={styles.firstCard}>
       <View style={styles.firstMetaRow}>
         <View style={styles.firstBadge}>
           <Txt size={11} lineHeight={14} weight="black" letterSpacing={0.7} color={ChipText}>
-            İLK ADIMIN
+            {dict.home.firstStepBadge}
           </Txt>
         </View>
         <Txt size={12} weight="semibold" color={Palette.textDim}>
-          {plan.badge}
+          {noExam ? dict.profile.personalFocus : plan.badge}
         </Txt>
       </View>
       <Txt size={19} lineHeight={25} weight="bold">
-        İlk odağını başlat
+        {dict.home.firstStepTitle}
       </Txt>
       <Txt size={14} lineHeight={20} weight="medium" color={Palette.textDim}>
-        {`${plan.subject} · ${plan.minutes} dakika. Bitince ilk XP'ni alırsın, serin başlar.`}
+        {fmt(dict.home.firstStepDesc, { title: titleText, min: plan.minutes })}
       </Txt>
       <View style={styles.firstActions}>
         <PressScale onPress={() => onStartFocus(plan.minutes)} style={styles.flex} scaleTo={0.97}>
           <View style={styles.navyBtn}>
             <Ionicons name="play" size={15} color="#FFFFFF" />
             <Txt size={15} weight="bold" color="#FFFFFF">
-              {`${plan.minutes} dk başla`}
+              {fmt(dict.home.startMinBtn, { min: plan.minutes })}
             </Txt>
           </View>
         </PressScale>
-        <PressScale onPress={onSendQuestion} style={styles.flex} scaleTo={0.97}>
-          <View style={styles.outlineBtn}>
-            <Ionicons name="camera-outline" size={17} color={Palette.text} />
-            <Txt size={15} weight="semibold">
-              Soru gönder
-            </Txt>
-          </View>
-        </PressScale>
+        {!noExam ? (
+          <PressScale onPress={onSendQuestion} style={styles.flex} scaleTo={0.97}>
+            <View style={styles.outlineBtn}>
+              <Ionicons name="camera-outline" size={17} color={Palette.text} />
+              <Txt size={15} weight="semibold">
+                {dict.home.sendQuestionBtn}
+              </Txt>
+            </View>
+          </PressScale>
+        ) : null}
       </View>
     </View>
   );
 }
 
-function headerText(step: DailyStep): { title: string; subtitle: string } {
+function headerText(step: DailyStep, dict: TranslationDict): { title: string; subtitle: string } {
   if (step.atRisk) {
-    return { title: 'Serin tehlikede', subtitle: `${DAILY_STEP_MINUTES} dk yeter · ${step.timeLeft} kaldı` };
+    return {
+      title: dict.home.streakRiskTitle,
+      subtitle: fmt(dict.home.streakRiskSub, { min: DAILY_STEP_MINUTES, left: step.timeLeft }),
+    };
   }
   if (step.done) {
-    return { title: `${step.streak} günlük serin var`, subtitle: `Yarın bir adım daha at, ${step.streak + 1} güne çıkar` };
+    return {
+      title: fmt(dict.home.streakCountTitle, { days: step.streak }),
+      subtitle: fmt(dict.home.streakDoneSub, { next: step.streak + 1 }),
+    };
   }
   if (step.streak > 0) {
-    return { title: `${step.streak} günlük serin var`, subtitle: `Bugün bir adım atarsan ${step.streak + 1} güne çıkar` };
+    return {
+      title: fmt(dict.home.streakCountTitle, { days: step.streak }),
+      subtitle: fmt(dict.home.streakContinueSub, { next: step.streak + 1 }),
+    };
   }
-  return { title: 'Serini başlat', subtitle: 'Bugün bir adım at, serin başlasın' };
+  return { title: dict.home.streakStartTitle, subtitle: dict.home.streakStartSub };
 }
 
-function doneText(step: DailyStep): string {
+function doneText(step: DailyStep, dict: TranslationDict): string {
   const what =
     step.via === 'focus'
-      ? `${step.minutes} dk odaklandın`
+      ? fmt(dict.home.focusedMinutesDone, { min: step.minutes })
       : step.via === 'question'
-        ? 'Soru gönderdin'
-        : 'Bugünkü ödevlerin bitti';
-  return `${what} · Serin ${step.streak} gün`;
+        ? dict.home.sendQuestionBtn
+        : dict.home.dailyStepDone;
+  return `${what} · ${fmt(dict.home.streakDaysSuffix, { days: step.streak })}`;
 }
 
 /**
@@ -94,16 +110,19 @@ function doneText(step: DailyStep): string {
  */
 export function DailyStepCard({
   step,
+  noExam = false,
   onStartFocus,
   onSendQuestion,
   onOpenStats,
 }: {
   step: DailyStep;
+  noExam?: boolean;
   onStartFocus: (minutes: number) => void;
   onSendQuestion: () => void;
   onOpenStats?: () => void;
 }) {
-  const { title, subtitle } = headerText(step);
+  const { dict } = useI18n();
+  const { title, subtitle } = headerText(step, dict);
   const progress = Math.min(1, step.minutes / DAILY_STEP_MINUTES);
   const inProgress = !step.done && step.minutes > 0;
   // Seçilebilir en kısa odak 5 dk.
@@ -158,10 +177,10 @@ export function DailyStepCard({
             </View>
             <View style={styles.flex}>
               <Txt size={15} weight="bold">
-                Bugünün adımı tamam
+                {dict.home.dailyStepDone}
               </Txt>
               <Txt size={13} weight="medium" color={Palette.textDim}>
-                {doneText(step)}
+                {doneText(step, dict)}
               </Txt>
             </View>
           </View>
@@ -171,14 +190,14 @@ export function DailyStepCard({
         <>
           <View style={styles.stepBody}>
             <Txt size={11} lineHeight={16} weight="bold" letterSpacing={0.8} color={Palette.textDim}>
-              BUGÜNÜN ADIMI
+              {dict.home.dailyStepBadge}
             </Txt>
             <View style={styles.rowBetween}>
               <Txt size={18} lineHeight={24} weight="bold">
-                {`${DAILY_STEP_MINUTES} dk odaklan`}
+                {fmt(dict.home.dailyStepFocus, { min: DAILY_STEP_MINUTES })}
               </Txt>
               <Txt size={13} weight="semibold" color={Palette.textDim}>
-                {`${step.minutes} / ${DAILY_STEP_MINUTES} dk`}
+                {`${step.minutes} / ${DAILY_STEP_MINUTES} ${dict.common.minShort}`}
               </Txt>
             </View>
             <View
@@ -194,27 +213,31 @@ export function DailyStepCard({
               <View style={[styles.navyBtn, styles.navyBtnTall]}>
                 <Ionicons name="play" size={15} color="#FFFFFF" />
                 <Txt size={15} weight="bold" color="#FFFFFF">
-                  {inProgress ? `Devam et · ${startMinutes} dk` : `${DAILY_STEP_MINUTES} dk başla`}
+                  {inProgress
+                    ? fmt(dict.home.continueBtn, { min: startMinutes })
+                    : fmt(dict.home.startMinBtn, { min: DAILY_STEP_MINUTES })}
                 </Txt>
               </View>
             </PressScale>
-            <PressScale onPress={onSendQuestion} scaleTo={0.98}>
-              <View style={styles.textBtn}>
-                <Txt size={14} weight="bold" color={Palette.focusBg}>
-                  ya da 1 soru gönder
-                </Txt>
-              </View>
-            </PressScale>
+            {!noExam ? (
+              <PressScale onPress={onSendQuestion} scaleTo={0.98}>
+                <View style={styles.textBtn}>
+                  <Txt size={14} weight="bold" color={Palette.focusBg}>
+                    {dict.home.orSendQuestion}
+                  </Txt>
+                </View>
+              </PressScale>
+            ) : null}
           </View>
         </>
       )}
 
       {onOpenStats ? (
         <View style={styles.statsLinkRow}>
-          <PressScale onPress={onOpenStats} scaleTo={0.96} hitSlop={8} accessibilityLabel="İstatistiklerimi gör">
+          <PressScale onPress={onOpenStats} scaleTo={0.96} hitSlop={8} accessibilityLabel={dict.home.seeStats}>
             <View style={styles.statsLink}>
               <Txt size={12} lineHeight={16} weight="semibold" color={Palette.textDim}>
-                İstatistiklerimi gör
+                {dict.home.seeStats}
               </Txt>
               <Ionicons name="chevron-forward" size={13} color={Palette.textDim} />
             </View>

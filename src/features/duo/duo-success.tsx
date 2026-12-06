@@ -13,6 +13,7 @@ import { DUO_ORANGE_DEEP, DuoAvatar, ReactionRow, ReactionToast } from '@/featur
 import { duoBonusXp, duoOutcome, memberStatus, type DuoOutcome } from '@/features/duo/room';
 import type { RoomToast } from '@/features/duo/use-focus-room';
 import { formatTotalDuration } from '@/features/focus/plan';
+import { fmt, useI18n } from '@/i18n';
 import type { FocusRoom, FocusRoomReactionKind } from '@/lib/types';
 import { Accent, Elevation, Font, Palette, Space, pillRadius } from '@/theme/tokens';
 
@@ -85,12 +86,13 @@ export function DuoSuccessScreen({
   toast: RoomToast | null;
   onDone: () => void;
 }) {
+  const { dict } = useI18n();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const outcome = duoOutcome(room, reason);
   const together = outcome.key === 'together';
   const partner = room?.partner ?? null;
-  const name = partner?.name ?? 'Arkadaşın';
+  const name = partner?.name ?? dict.duo.friendFallback;
   const bonus = room?.me?.bonusXp ?? (duoXp > 0 ? duoXp : null);
   /** 20 dakikadan kısa planlarda beraber bonusu yok; beklerken bonus vaat edilmez. */
   const bonusPossible = room ? duoBonusXp(room.plan.totalWorkSec) > 0 : true;
@@ -140,7 +142,7 @@ export function DuoSuccessScreen({
         : null}
 
       <View style={[styles.topBar, { paddingTop: insets.top + Space.sm }]}>
-        <PressScale onPress={onDone} scaleTo={0.9} hitSlop={8} accessibilityLabel="Kapat">
+        <PressScale onPress={onDone} scaleTo={0.9} hitSlop={8} accessibilityLabel={dict.common.close}>
           <View style={styles.closeBtn}>
             <Ionicons name="close" size={18} color={Palette.text} />
           </View>
@@ -163,7 +165,7 @@ export function DuoSuccessScreen({
           <View style={styles.duoSide}>
             <DuoAvatar level={room?.me?.level ?? myLevel} size={56} tone="light" />
             <Txt variant="smallStrong" color={Palette.textDim}>
-              Sen
+              {dict.duo.youLabel}
             </Txt>
             <Txt style={styles.duoValue}>{formatTotalDuration(minutes * 60)}</Txt>
           </View>
@@ -177,7 +179,7 @@ export function DuoSuccessScreen({
             </View>
             {linked ? (
               <Txt variant="tiny" color={Palette.textDim} style={styles.duoMiddleLabel}>
-                BERABER
+                {dict.duo.togetherUpper}
               </Txt>
             ) : null}
           </View>
@@ -206,14 +208,14 @@ export function DuoSuccessScreen({
             <View style={[styles.chip, styles.chipAccent]}>
               <Ionicons name="people-outline" size={14} color={DUO_ORANGE_DEEP} />
               <Txt variant="smallStrong" color="#8A3D0F" style={styles.bold}>
-                {`+${bonus} XP beraber bonusu`}
+                {fmt(dict.duo.duoBonusXp, { bonus })}
               </Txt>
             </View>
           ) : outcome.pending && bonusPossible ? (
             <View style={[styles.chip, styles.chipPending]}>
               <Ionicons name="hourglass-outline" size={14} color={DUO_ORANGE_DEEP} />
               <Txt variant="smallStrong" color="#8A3D0F">
-                Beraber bonusu bekleniyor
+                {dict.duo.duoBonusWaiting}
               </Txt>
             </View>
           ) : null}
@@ -223,7 +225,7 @@ export function DuoSuccessScreen({
           <View style={styles.planBadge}>
             <Ionicons name="calendar-number" size={16} color={Palette.green} />
             <Txt variant="smallStrong" color={Palette.green}>
-              Çalışma planın tamamlandı
+              {dict.focusUi.planCompletedBadge}
             </Txt>
           </View>
         ) : null}
@@ -232,7 +234,9 @@ export function DuoSuccessScreen({
           <View style={styles.daysRow}>
             <Ionicons name="flame-outline" size={16} color={DUO_ORANGE_DEEP} />
             <Txt variant="smallStrong" color={Palette.textDim}>
-              {togetherDays === 1 ? `${name} ile ilk beraber günün!` : `${name} ile ${togetherDays}. beraber günün`}
+              {togetherDays === 1
+                ? fmt(dict.duo.firstTogetherDay, { name })
+                : fmt(dict.duo.nthTogetherDay, { name, days: togetherDays })}
             </Txt>
           </View>
         ) : null}
@@ -240,20 +244,18 @@ export function DuoSuccessScreen({
         {outcome.pending ? (
           <View style={styles.cheerBlock}>
             <Txt variant="smallStrong" color={Palette.textDim} center>
-              Arkadaşına moral ver
+              {dict.duo.cheerFriend}
             </Txt>
             <ReactionRow tone="light" onReact={onReact} cooldown={cooldown} lastSent={lastSent} />
             <Txt variant="tiny" color={Palette.textFaint} center>
-              {bonusPossible
-                ? 'Beklemek zorunda değilsin. O da bitirince bonusun eklenir, bildirimle haber veririz.'
-                : 'Beklemek zorunda değilsin. 20 dakikadan kısa planlarda beraber bonusu verilmez.'}
+              {bonusPossible ? dict.duo.leaveAnytimeBonus : dict.duo.leaveAnytimeNoBonus}
             </Txt>
           </View>
         ) : null}
       </ScrollView>
 
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, Space.lg) }]}>
-        <NeonButton label="Devam Et" color={Accent} size="lg" full onPress={onDone} />
+        <NeonButton label={dict.checkin.continueBtn} color={Accent} size="lg" full onPress={onDone} />
       </View>
 
       <ReactionToast toast={toast} top={insets.top + Space.sm + 52} />

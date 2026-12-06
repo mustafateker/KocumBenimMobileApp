@@ -9,6 +9,8 @@ export type StepKey =
   | 'welcome'
   | 'name'
   | 'grade'
+  | 'focusPurpose'
+  | 'coachTone'
   | 'currentTopics'
   | 'yksTopics'
   | 'goal'
@@ -28,7 +30,7 @@ export type StepKey =
 export const INITIAL_STEPS: StepKey[] = ['welcome', 'name', 'grade', 'dailyHours'];
 
 /** Kayıttan sonra sorulan profil soruları (bkz. profile-questions.ts). */
-export type ProfileQuestionKey = Exclude<StepKey, 'welcome' | 'name' | 'grade' | 'dailyHours'>;
+export type ProfileQuestionKey = Exclude<StepKey, 'welcome' | 'name' | 'grade' | 'focusPurpose' | 'coachTone' | 'dailyHours'>;
 
 /** Profil sorularının soruluş sırası; sınıfa uymayanlar atlanır. */
 export const PROFILE_QUESTION_STEPS: ProfileQuestionKey[] = [
@@ -80,6 +82,20 @@ export const STEP_META: Record<
     title: 'Hangi sınıftasın?',
     subtitle: 'Sana uygun programı kuralım. Mezunsan ya da bir sınava hazırlanmıyorsan aşağıdan seç.',
     mood: 'happy',
+  },
+  focusPurpose: {
+    icon: 'compass',
+    color: OnboardingPalette.accent,
+    title: 'Birlikte neye odaklanalım?',
+    subtitle: 'Bana neyin peşinde olduğunu söyle, programını ona göre kurayım. İstediğin zaman değiştirebilirsin.',
+    mood: 'happy',
+  },
+  coachTone: {
+    icon: 'chatbubbles',
+    color: OnboardingPalette.accent,
+    title: 'Sana nasıl eşlik edeyim?',
+    subtitle: 'Sana en iyi gelen üslubu seç, sohbetlerimizi ve hatırlatmalarımı buna göre ayarlayayım.',
+    mood: 'wink',
   },
   currentTopics: {
     icon: 'book',

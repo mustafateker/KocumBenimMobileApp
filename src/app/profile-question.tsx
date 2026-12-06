@@ -28,6 +28,7 @@ import {
   type ProfileQuestionContext,
 } from '@/features/onboarding/profile-questions';
 import { YksOnboardingPicker } from '@/features/yks/yks-onboarding-picker';
+import { getActiveLocale, getDict, useI18n } from '@/i18n';
 import { trackEvent } from '@/lib/analytics';
 import { patchMe, updateCurriculumProgress } from '@/lib/api';
 import { useErrorDialog } from '@/lib/error-dialog';
@@ -85,6 +86,7 @@ function cleanCurriculumProgress(grade: string, progress: CurriculumProgressMap)
 function ProfileQuestionContent({ student }: { student: Student }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { dict } = useI18n();
   const { setUser } = useSession();
   const { showError, showMessage } = useErrorDialog();
   const params = useLocalSearchParams<{ step?: string; mode?: string }>();
@@ -168,7 +170,8 @@ function ProfileQuestionContent({ student }: { student: Student }) {
         // Sunucu alanı tanımıyorsa (eski sürüm) cevap kaybolur: soru cevaplandı diye işaretlenmez.
         if (!isPatchApplied(patch, nextStudent)) {
           if (isMountedRef.current) setSaving(false);
-          showMessage('Cevabın kaydedilemedi', 'Sunucu bu cevabı şu an kaydedemiyor. Biraz sonra tekrar dene.');
+          const e = getDict(getActiveLocale()).errors;
+          showMessage(e.saveFailedTitle, e.serverMessage);
           return;
         }
       }
@@ -209,7 +212,17 @@ function ProfileQuestionContent({ student }: { student: Student }) {
     return <View style={styles.root} />;
   }
 
-  const meta = STEP_META[step];
+  const baseMeta = STEP_META[step];
+  const meta =
+    step === 'goal'
+      ? { ...baseMeta, title: dict.onboarding.goalTitle, subtitle: dict.onboarding.goalSubtitle }
+      : step === 'disciplineMeaning'
+        ? { ...baseMeta, title: dict.onboarding.disciplineTitle, subtitle: dict.onboarding.disciplineSubtitle }
+        : step === 'commitmentDuration'
+          ? { ...baseMeta, title: dict.onboarding.commitmentTitle, subtitle: dict.onboarding.commitmentSubtitle }
+          : step === 'motivation'
+            ? { ...baseMeta, title: dict.onboarding.motivationTitle, subtitle: dict.onboarding.motivationSubtitle }
+            : baseMeta;
 
   return (
     <View style={styles.root}>
@@ -260,13 +273,13 @@ function ProfileQuestionContent({ student }: { student: Student }) {
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + Space.md }]}>
         <OnboardingPrimaryButton
-          label={saving ? 'Kaydediliyor…' : hasNextInChain ? 'Kaydet ve Devam Et →' : 'Kaydet →'}
+          label={saving ? dict.common.saving : hasNextInChain ? dict.onboarding.saveAndContinue : dict.common.save}
           disabled={!valid || saving}
           onPress={save}
         />
         <PressScale onPress={skip} hitSlop={8} style={styles.laterBtn}>
           <Txt variant="smallStrong" color={OnboardingPalette.textDim} center>
-            Şimdi değil
+            {dict.onboarding.notNowBtn}
           </Txt>
         </PressScale>
       </View>

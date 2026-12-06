@@ -6,6 +6,7 @@ import {
   loadAllStoredAiTasks,
   saveStoredAiTasks,
 } from './ai-coach-engine';
+import { LOCALE_META, getActiveLocale } from '@/i18n';
 import { api, getRefreshToken } from './api-client';
 import { CacheKeys, removeCachedData } from './cache';
 import {
@@ -17,11 +18,13 @@ import {
   type CurriculumProgressMap,
 } from './maarif-curriculum';
 import { localImageUri } from './photo-store';
+import type { PlanDraft } from './study-plan';
 import type {
   AiChatResponse,
   AiCoachContext,
   AppNotification,
   CanvasData,
+  FocusFeedback,
   FocusRoom,
   FocusRoomInvite,
   FocusRoomPhase,
@@ -204,6 +207,8 @@ export function logFocusSession(input: {
   roomId?: number;
   /** Odadaki planın son oturumu süresi dolana kadar sürdü (beraber bonusu için). */
   roomCompleted?: boolean;
+  /** Oturum sonu tek dokunuşluk mini check-in. */
+  feedback?: FocusFeedback;
 }) {
   return api.post<{
     minutes: number;
@@ -348,6 +353,32 @@ export function getQuestionEta() {
   return api.get<QuestionEta>('/questions/eta');
 }
 
+export function requestQuestionHint(payload: {
+  questionId: number;
+  note?: string;
+  subject?: string;
+  topic?: string;
+  grade?: string;
+}) {
+  return api.post<{ hint: string; geminiUsed: boolean }>('/me/ai-coach/question-hint', payload);
+}
+
+export function requestMockExamAnalysis(payload: {
+  isLgs: boolean;
+  studentName: string;
+  grade: string;
+  targetName: string;
+  totalExams: number;
+  latestNet: number;
+  estimatedScore: number | null;
+  avgNet: number;
+  maxNet: number;
+  lowestSubject: string;
+  lowestAvg: number;
+}) {
+  return api.post<{ analysis: any | null; geminiUsed: boolean }>('/me/ai-coach/mock-exam-analysis', payload);
+}
+
 export function resolveQuestion(id: number) {
   return api.patch<Question>(`/questions/${id}/resolve`);
 }
@@ -391,10 +422,29 @@ export async function getAiCoachContext(): Promise<AiCoachContext> {
     if (Object.keys(localProg).length > 0) {
       await api.patch('/me/curriculum-progress', localProg).catch(() => {});
     }
-    return await api.get<AiCoachContext>('/me/ai-coach/context');
+    return await api.get<AiCoachContext>(`/me/ai-coach/context?locale=${encodeURIComponent(getActiveLocale())}`);
   } catch {
     return await buildLiveAiCoachContext();
   }
+}
+
+export function generateAiStudyPlan(payload: {
+  startDate: string;
+  days: number;
+  dailyMinutes: number;
+  focusSubjects?: string[];
+  preferredKinds?: string[];
+  note?: string;
+  availableSubjects?: { label: string; topics: string[] }[];
+  allowedExams?: string[];
+  existingPlannedByDate?: Record<string, number>;
+  noExam?: boolean;
+  locale?: string;
+}) {
+  return api.post<{ summary: string; items: PlanDraft[]; geminiUsed: boolean }>('/me/ai-coach/study-plan', {
+    ...payload,
+    locale: payload.locale ?? getActiveLocale(),
+  });
 }
 
 export async function sendAiCoachMessage(
@@ -403,50 +453,22 @@ export async function sendAiCoachMessage(
 ): Promise<AiChatResponse> {
   try {
     const curriculumProgress = await getEffectiveLocalProgress();
+    const activeLocale = getActiveLocale();
     const res = await api.post<AiChatResponse>('/me/ai-coach/chat', {
       message,
       history,
       curriculumProgress: Object.keys(curriculumProgress).length > 0 ? curriculumProgress : undefined,
+      disableAutoTasks: true,
+      locale: activeLocale,
+      preferredLanguage: LOCALE_META[activeLocale]?.nativeName ?? activeLocale,
     });
-    if (res.createdTasks && res.createdTasks.length > 0) {
-      await saveStoredAiTasks(res.createdTasks);
-      await Promise.all([
-        removeCachedData(CacheKeys.HOME_TASKS),
-        removeCachedData(CacheKeys.HOME_AI_CONTEXT),
-      ]);
-    }
-    if (!res.geminiUsed) {
-      try {
-        const clientRes = await generateLiveAiCoachChat(message, history, res.createdTasks);
-        if (clientRes.geminiUsed) {
-          const finalTasks =
-            res.createdTasks && res.createdTasks.length > 0 ? res.createdTasks : clientRes.createdTasks;
-          if (finalTasks && finalTasks.length > 0) {
-            await saveStoredAiTasks(finalTasks);
-            await Promise.all([
-              removeCachedData(CacheKeys.HOME_TASKS),
-              removeCachedData(CacheKeys.HOME_AI_CONTEXT),
-            ]);
-          }
-          return {
-            ...res,
-            reply: clientRes.reply,
-            createdTasks: finalTasks,
-            geminiUsed: true,
-          };
-        }
-      } catch {}
-    }
-    return res;
+    return {
+      reply: res.reply,
+      createdTasks: [],
+      geminiUsed: res.geminiUsed,
+    };
   } catch {
-    const fallbackRes = await generateLiveAiCoachChat(message, history);
-    if (fallbackRes.createdTasks && fallbackRes.createdTasks.length > 0) {
-      await Promise.all([
-        removeCachedData(CacheKeys.HOME_TASKS),
-        removeCachedData(CacheKeys.HOME_AI_CONTEXT),
-      ]);
-    }
-    return fallbackRes;
+    return await generateLiveAiCoachChat(message, history);
   }
 }
 

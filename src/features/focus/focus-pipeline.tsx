@@ -11,6 +11,7 @@ import {
   type FocusPhaseKind,
   type FocusPhaseStatus,
 } from '@/features/focus/plan';
+import { useI18n } from '@/i18n';
 import { Palette, Space, pillRadius } from '@/theme/tokens';
 
 /** Odak ekranında çalışma turuncu, mola yeşil. */
@@ -149,11 +150,12 @@ function PhaseNode({ phase, status }: { phase: FocusPhase; status: FocusPhaseSta
 }
 
 function StatusChip({ status, kind, paused }: { status: FocusPhaseStatus; kind: FocusPhaseKind; paused: boolean }) {
+  const { dict } = useI18n();
   if (status === 'done') {
     return (
       <View style={[styles.chip, { backgroundColor: DoneSoft }]}>
         <Txt variant="tiny" color={Palette.green}>
-          Tamamlandı
+          {dict.focusUi.statusDone}
         </Txt>
       </View>
     );
@@ -163,7 +165,7 @@ function StatusChip({ status, kind, paused }: { status: FocusPhaseStatus; kind: 
       return (
         <View style={[styles.chip, styles.chipPaused]}>
           <Txt variant="tiny" color={FocusLight}>
-            Duraklatıldı
+            {dict.focusUi.statusPaused}
           </Txt>
         </View>
       );
@@ -171,7 +173,7 @@ function StatusChip({ status, kind, paused }: { status: FocusPhaseStatus; kind: 
     return (
       <View style={[styles.chip, { backgroundColor: PHASE_COLOR[kind] }]}>
         <Txt variant="tiny" color={Palette.text}>
-          Devam ediyor
+          {dict.focusUi.statusRunning}
         </Txt>
       </View>
     );
@@ -179,7 +181,7 @@ function StatusChip({ status, kind, paused }: { status: FocusPhaseStatus; kind: 
   return (
     <View style={[styles.chip, styles.chipPending]}>
       <Txt variant="tiny" color={FocusLightFaint}>
-        Bekliyor
+        {dict.focusUi.statusPending}
       </Txt>
     </View>
   );

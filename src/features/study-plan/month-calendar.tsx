@@ -4,10 +4,9 @@ import { StyleSheet, View } from 'react-native';
 
 import { PressScale } from '@/components/button';
 import { Card, Txt } from '@/components/ui';
-import { MONTH_NAMES, PLAN_COLORS, toDateKey } from '@/lib/study-plan';
+import { useI18n } from '@/i18n';
+import { PLAN_COLORS, toDateKey } from '@/lib/study-plan';
 import { Accent, DetailAccent, OnColor, Palette, Space, pillRadius } from '@/theme/tokens';
-
-const WEEKDAY_SHORT = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
 
 /** Günün planları: her plan kendi renginde bir nokta (en fazla 3); hepsi bittiyse yeşil tik. */
 export type DayMarker = { total: number; done: number; colors: string[] };
@@ -47,6 +46,7 @@ export function MonthCalendar({
   onChangeMonth: (delta: number) => void;
   onToday: () => void;
 }) {
+  const { dict } = useI18n();
   const weeks = useMemo(() => {
     const cells = buildMonthCells(year, month);
     const rows: (string | null)[][] = [];
@@ -63,7 +63,7 @@ export function MonthCalendar({
           </View>
         </PressScale>
         <Txt variant="section" style={styles.flex} center>
-          {`${MONTH_NAMES[month]} ${year}`}
+          {`${dict.plan.months[month]} ${year}`}
         </Txt>
         <PressScale onPress={() => onChangeMonth(1)} scaleTo={0.88} hitSlop={10}>
           <View style={styles.navBtn}>
@@ -73,7 +73,7 @@ export function MonthCalendar({
       </View>
 
       <View style={styles.row}>
-        {WEEKDAY_SHORT.map((d) => (
+        {dict.plan.weekdaysShort.map((d) => (
           <View key={d} style={styles.cell}>
             <Txt variant="tiny" color={Palette.textFaint} center>
               {d}
@@ -132,17 +132,17 @@ export function MonthCalendar({
             ))}
           </View>
           <Txt variant="tiny" color={Palette.textDim}>
-            Planlar
+            {dict.plan.plansLegend}
           </Txt>
           <Ionicons name="checkmark" size={11} color={Palette.green} style={styles.legendGap} />
           <Txt variant="tiny" color={Palette.textDim}>
-            Hepsi bitti
+            {dict.plan.allDoneLegend}
           </Txt>
         </View>
         <PressScale onPress={onToday} scaleTo={0.94} hitSlop={8}>
           <View style={styles.todayChip}>
             <Txt variant="tiny" color={Accent}>
-              Bugüne dön
+              {dict.plan.backToToday}
             </Txt>
           </View>
         </PressScale>

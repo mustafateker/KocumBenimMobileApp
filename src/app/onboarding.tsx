@@ -5,10 +5,12 @@ import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Txt } from '@/components/ui';
+import { getActiveLocale, useI18n } from '@/i18n';
 import { completeOnboarding } from '@/lib/api';
 import { trackEvent } from '@/lib/analytics';
-import { DAILY_HOURS, INITIAL_STEPS, STEP_META, type StepKey } from '@/features/onboarding/data';
+import { DAILY_HOURS, STEP_META, type StepKey } from '@/features/onboarding/data';
 import {
+  CoachTonePicker,
   GradeGridPicker,
   GridOptionList,
   OnboardingCardShadow,
@@ -20,6 +22,14 @@ import {
 import { useErrorDialog } from '@/lib/error-dialog';
 import { useSession, useStudent } from '@/lib/session';
 import {
+  FOCUS_PURPOSE_OPTIONS,
+  NO_EXAM_GRADE,
+  formatFocusGoal,
+  isLikelyInTurkey,
+  isNoExamStudent,
+  type CoachTone,
+} from '@/lib/student-mode';
+import {
   OnboardingPalette,
   Space,
 } from '@/theme/tokens';
@@ -29,14 +39,20 @@ type FormState = {
   firstName: string;
   lastName: string;
   grade: string;
+  focusPurpose: string;
+  focusArea: string;
   dailyHours: string;
+  coachTone: CoachTone;
 };
 
 const EMPTY_FORM: FormState = {
   firstName: '',
   lastName: '',
   grade: '',
+  focusPurpose: '',
+  focusArea: '',
   dailyHours: '',
+  coachTone: 'supportive',
 };
 
 /**
@@ -82,8 +98,15 @@ function isStepValid(targetStep: StepKey, form: FormState): boolean {
       return form.firstName.trim().length > 0 && form.lastName.trim().length > 0;
     case 'grade':
       return form.grade !== '';
+    case 'focusPurpose':
+      if (form.focusPurpose === 'Diğer (Kendim Yazayım)') {
+        return form.focusArea.trim().length > 0;
+      }
+      return form.focusPurpose !== '';
     case 'dailyHours':
       return form.dailyHours !== '';
+    case 'coachTone':
+      return Boolean(form.coachTone);
     default:
       return true;
   }
@@ -96,12 +119,18 @@ function isStepValid(targetStep: StepKey, form: FormState): boolean {
  */
 export default function Onboarding() {
   const student = useStudent();
+  const { dict } = useI18n();
   const { setUser } = useSession();
   const { showError } = useErrorDialog();
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
-  const [form, setForm] = useState<FormState>(() => ({ ...EMPTY_FORM, ...prefillName(student) }));
+  const inTurkey = useMemo(() => isLikelyInTurkey(), []);
+  const [form, setForm] = useState<FormState>(() => ({
+    ...EMPTY_FORM,
+    ...prefillName(student),
+    grade: inTurkey ? '' : NO_EXAM_GRADE,
+  }));
   const [index, setIndex] = useState(0);
   const [saving, setSaving] = useState(false);
   const lastNavAtRef = useRef(0);
@@ -113,10 +142,64 @@ export default function Onboarding() {
     };
   }, []);
 
-  const steps = INITIAL_STEPS;
+  const steps = useMemo<StepKey[]>(() => {
+    if (!inTurkey) {
+      return ['welcome', 'name', 'focusPurpose', 'dailyHours', 'coachTone'];
+    }
+    if (form.grade && isNoExamStudent(form.grade)) {
+      return ['welcome', 'name', 'grade', 'focusPurpose', 'dailyHours', 'coachTone'];
+    }
+    return ['welcome', 'name', 'grade', 'dailyHours', 'coachTone'];
+  }, [inTurkey, form.grade]);
   const step = steps[Math.min(index, steps.length - 1)];
   const isLastStep = index >= steps.length - 1;
-  const meta = (step && STEP_META[step]) || STEP_META.welcome;
+  const baseMeta = (step && STEP_META[step]) || STEP_META.welcome;
+  const meta = useMemo(() => {
+    switch (step) {
+      case 'welcome':
+        return { ...baseMeta, title: dict.onboarding.welcomeTitle, subtitle: dict.onboarding.welcomeSubtitle };
+      case 'name':
+        return { ...baseMeta, title: dict.onboarding.nameTitle, subtitle: dict.onboarding.nameSubtitle };
+      case 'grade':
+        return { ...baseMeta, title: dict.onboarding.gradeTitle, subtitle: dict.onboarding.gradeSubtitle };
+      case 'focusPurpose':
+        return { ...baseMeta, title: dict.onboarding.focusPurposeTitle, subtitle: dict.onboarding.focusPurposeSubtitle };
+      case 'dailyHours':
+        return { ...baseMeta, title: dict.onboarding.dailyHoursTitle, subtitle: dict.onboarding.dailyHoursSubtitle };
+      case 'coachTone':
+        return { ...baseMeta, title: dict.onboarding.coachToneTitle, subtitle: dict.onboarding.coachToneSubtitle };
+      default:
+        return baseMeta;
+    }
+  }, [step, baseMeta, dict]);
+
+  const toneCards = useMemo(
+    () => [
+      {
+        value: 'supportive',
+        label: dict.onboarding.toneSupportiveTitle,
+        description: dict.onboarding.toneSupportiveDesc,
+        icon: 'heart-outline' as const,
+      },
+      {
+        value: 'disciplined',
+        label: dict.onboarding.toneDisciplinedTitle,
+        description: dict.onboarding.toneDisciplinedDesc,
+        icon: 'flash-outline' as const,
+      },
+      {
+        value: 'concise',
+        label: dict.onboarding.toneConciseTitle,
+        description: dict.onboarding.toneConciseDesc,
+        icon: 'checkmark-done-outline' as const,
+      },
+    ],
+    [dict]
+  );
+
+  const purposeIndex = FOCUS_PURPOSE_OPTIONS.indexOf(form.focusPurpose as (typeof FOCUS_PURPOSE_OPTIONS)[number]);
+  const selectedPurposeDisplay =
+    purposeIndex >= 0 ? dict.onboarding.purposes[purposeIndex] : form.focusPurpose;
 
   const set = useCallback(<K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
@@ -139,13 +222,19 @@ export default function Onboarding() {
       const safeFirstName = (form.firstName.trim() || fallbackPrefill.firstName || student.name || 'Öğrenci').slice(0, 60);
       const safeLastName = (form.lastName.trim() || fallbackPrefill.lastName || student.surname || '-').slice(0, 60);
 
-      // Hedef, meslek, disiplin vb. burada gönderilmez; sunucuda boş kalır ve
-      // öğrenci uygulamada cevapladıkça PATCH /me ile dolar.
+      const effectiveGrade = (form.grade || (inTurkey ? '8. Sınıf' : NO_EXAM_GRADE)).slice(0, 40);
+      const focusGoal = isNoExamStudent(effectiveGrade)
+        ? formatFocusGoal(form.focusPurpose, form.focusArea).slice(0, 200)
+        : undefined;
+
       const updated = await completeOnboarding({
         firstName: safeFirstName,
         lastName: safeLastName,
-        grade: (form.grade || '8. Sınıf').slice(0, 40),
+        grade: effectiveGrade,
         dailyHours: (form.dailyHours || DAILY_HOURS[0]).slice(0, 40),
+        ...(focusGoal ? { goal: focusGoal } : {}),
+        coachTone: form.coachTone,
+        locale: getActiveLocale(),
       });
       setUser(updated);
       trackEvent('onboarding_completed', { grade: updated.grade ?? null });
@@ -157,7 +246,7 @@ export default function Onboarding() {
       }
       showError(err, { title: 'Bilgilerin kaydedilemedi', code: 'ONBOARDING_SAVE' });
     }
-  }, [saving, steps, form, student, setUser, router, showError]);
+  }, [saving, steps, form, inTurkey, student, setUser, router, showError]);
 
   const next = useCallback(() => {
     const now = Date.now();
@@ -216,8 +305,7 @@ export default function Onboarding() {
           {step === 'welcome' ? (
             <View style={styles.welcomeCard}>
               <Txt variant="body" color={OnboardingPalette.textDim} center>
-                Önce 3 kısa soru, sonra hemen başlıyoruz! Hedeflerini ve konularını
-                uygulamayı kullandıkça adım adım soracağız.
+                {dict.onboarding.welcomeBody}
               </Txt>
             </View>
           ) : null}
@@ -225,17 +313,17 @@ export default function Onboarding() {
           {step === 'name' ? (
             <View style={styles.body}>
               <OnboardingInput
-                label="Adın"
+                label={dict.onboarding.firstNameLabel}
                 value={form.firstName}
                 onChangeText={(v) => set('firstName', v)}
-                placeholder="Adını yaz"
+                placeholder={dict.onboarding.firstNamePlaceholder}
                 autoCapitalize="words"
               />
               <OnboardingInput
-                label="Soyadın"
+                label={dict.onboarding.lastNameLabel}
                 value={form.lastName}
                 onChangeText={(v) => set('lastName', v)}
-                placeholder="Soyadını yaz"
+                placeholder={dict.onboarding.lastNamePlaceholder}
                 autoCapitalize="words"
               />
             </View>
@@ -245,11 +333,55 @@ export default function Onboarding() {
             <GradeGridPicker value={form.grade} onSelect={(v) => set('grade', v)} />
           ) : null}
 
+          {step === 'focusPurpose' ? (
+            <View style={styles.body}>
+              <GridOptionList
+                options={[...dict.onboarding.purposes]}
+                value={selectedPurposeDisplay}
+                onSelect={(picked) => {
+                  const idx = dict.onboarding.purposes.indexOf(picked);
+                  set('focusPurpose', idx >= 0 ? FOCUS_PURPOSE_OPTIONS[idx] : picked);
+                }}
+              />
+              {form.focusPurpose ? (
+                <OnboardingInput
+                  label={
+                    form.focusPurpose === 'Diğer (Kendim Yazayım)'
+                      ? dict.onboarding.focusAreaRequiredLabel
+                      : dict.onboarding.focusAreaOptionalLabel
+                  }
+                  value={form.focusArea}
+                  onChangeText={(v) => set('focusArea', v)}
+                  placeholder={dict.onboarding.focusAreaPlaceholder}
+                  maxLength={120}
+                />
+              ) : null}
+            </View>
+          ) : null}
+
           {step === 'dailyHours' ? (
-            <GridOptionList
-              options={DAILY_HOURS}
-              value={form.dailyHours}
-              onSelect={(v) => set('dailyHours', v)}
+            (() => {
+              const dhIdx = DAILY_HOURS.indexOf(form.dailyHours);
+              const selectedHourDisplay =
+                dhIdx >= 0 ? dict.onboarding.dailyHourOptions[dhIdx] : form.dailyHours;
+              return (
+                <GridOptionList
+                  options={[...dict.onboarding.dailyHourOptions]}
+                  value={selectedHourDisplay}
+                  onSelect={(picked) => {
+                    const idx = dict.onboarding.dailyHourOptions.indexOf(picked);
+                    set('dailyHours', idx >= 0 ? DAILY_HOURS[idx] : picked);
+                  }}
+                />
+              );
+            })()
+          ) : null}
+
+          {step === 'coachTone' ? (
+            <CoachTonePicker
+              options={toneCards}
+              value={form.coachTone}
+              onSelect={(v) => set('coachTone', v as CoachTone)}
             />
           ) : null}
         </View>
@@ -259,10 +391,10 @@ export default function Onboarding() {
         <OnboardingPrimaryButton
           label={
             saving
-              ? 'Kaydediliyor…'
+              ? dict.common.saving
               : isLastStep
-                ? 'Yolculuğa Başla →'
-                : 'Devam Et →'
+                ? dict.onboarding.startJourney
+                : dict.onboarding.nextStep
           }
           disabled={!valid || saving}
           onPress={next}

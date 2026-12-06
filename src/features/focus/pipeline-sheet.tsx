@@ -22,6 +22,7 @@ import {
   PhaseRow,
 } from '@/features/focus/focus-pipeline';
 import { phaseStatus, type FocusPhase } from '@/features/focus/plan';
+import { fmt, useI18n } from '@/i18n';
 import { Space } from '@/theme/tokens';
 
 /** Tutamak şeridi + tek satırlık başlık yuvası. */
@@ -51,6 +52,7 @@ type Props = {
  * Tutamağa dokunmak da açıp kapatır.
  */
 export function PipelineSheet({ phases, index, paused, finished }: Props) {
+  const { dict } = useI18n();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const bottomPad = Math.max(insets.bottom, Space.md);
@@ -134,7 +136,7 @@ export function PipelineSheet({ phases, index, paused, finished }: Props) {
           style={StyleSheet.absoluteFill}
           onPress={() => snapTo(false)}
           accessibilityRole="button"
-          accessibilityLabel="Oturum akışını kapat"
+          accessibilityLabel={dict.focusUi.pipelineTitle}
         />
       </Animated.View>
 
@@ -144,7 +146,7 @@ export function PipelineSheet({ phases, index, paused, finished }: Props) {
             style={styles.header}
             accessible
             accessibilityRole="button"
-            accessibilityLabel={expanded ? 'Oturum akışını kapat' : 'Oturum akışını aç'}
+            accessibilityLabel={dict.focusUi.pipelineTitle}
             accessibilityActions={[{ name: 'activate' }]}
             onAccessibilityAction={(e) => {
               if (e.nativeEvent.actionName === 'activate') snapTo(!expanded);
@@ -165,10 +167,10 @@ export function PipelineSheet({ phases, index, paused, finished }: Props) {
               <Animated.View style={[styles.slotLayer, headerStyle]} pointerEvents="none">
                 <View style={styles.flex}>
                   <Txt variant="tiny" color={FocusLightDim} style={styles.headerTitle}>
-                    OTURUM AKIŞI
+                    {dict.focusUi.pipelineTitle}
                   </Txt>
                   <Txt variant="smallStrong" color={FocusLight}>
-                    {`${doneSessions}/${totalSessions} oturum tamamlandı`}
+                    {fmt(dict.focusUi.pipelineSummary, { done: doneSessions, total: totalSessions })}
                   </Txt>
                 </View>
                 <Ionicons name="chevron-down" size={18} color={FocusLightDim} />

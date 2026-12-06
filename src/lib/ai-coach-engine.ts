@@ -1,5 +1,4 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { fetch as expoFetch } from 'expo/fetch';
 
 import { api } from './api-client';
 import {
@@ -849,7 +848,6 @@ export async function generateLiveAiCoachChat(
   const studyStats = ctx.studyStats;
   const weakTopics = ctx.weakTopics;
   const questionPerf = ctx.questionPerformance ?? [];
-  const streak = ctx.student.streak;
   const lower = message.toLowerCase();
 
   const mathState = deriveSubjectCurriculumState(grade, 'Matematik', curriculumProgress.Matematik);
@@ -879,161 +877,10 @@ export async function generateLiveAiCoachChat(
     });
   }
 
-  // Token-optimize Maarif müfredat özeti: Yalnızca öğrencinin okulda geldiği güncel konu
-  // ve önceki tamamlanan konuları gönderir; işlenmeyen konuları göndermeyerek token tasarrufu sağlar.
   const gradeSubjects = getCurriculumSubjectsForGrade(grade);
-  const curriculumSummaryStr = gradeSubjects
-    .slice(0, 6)
-    .map((s) => {
-      const st = deriveSubjectCurriculumState(grade, s.name, curriculumProgress[s.name]);
-      const pastPreview = st.pastTopics.slice(-3).join(', ') || 'Yok';
-      return `- ${s.name}: Şu An Okulda İşlenen='${st.currentTopic}' (${st.completedCount}/${st.totalCount} konu işlendi; Önceki Konular: ${pastPreview})`;
-    })
-    .join('\n');
 
-  // Sistem ön promptu oluştur
-  const perfStr =
-    questionPerf.length > 0
-      ? questionPerf
-          .map(
-            (p) =>
-              `- ${p.subject} / ${p.topic}: ${p.correctCount} doğru, ${p.wrongCount} yanlış, toplam ${p.totalSolved} soru (%${p.accuracyRate} başarı · ${p.severityLabel ?? 'İyi'})`
-          )
-          .join('\n')
-      : '- Henüz tamamlanmış soru ödevi kaydı bulunmuyor.';
-
-  const weakStr =
-    weakTopics.length > 0
-      ? weakTopics
-          .map(
-            (w) =>
-              `- ${w.subject} / ${w.topic}: %${w.accuracyRate} başarı (${w.wrongCount} yanlış · ${w.severityLabel ?? 'Eksik Konu'} -> Konu çalışması şart)`
-          )
-          .join('\n')
-      : '- Kritik eşik altında zayıf konu görünmüyor.';
-
-  const allCurrentTasks = [...createdTasks, ...todayTasks];
-  const tasksStr =
-    allCurrentTasks.length > 0
-      ? allCurrentTasks
-          .map(
-            (t) =>
-              `- ${t.title} (${t.subject} - ${t.topic ?? 'Genel'}): ${t.completedAt ? 'Tamamlandı' : 'Bekliyor'} [Kategori: ${t.category}, Hedef: ${t.target}]`
-          )
-          .join('\n')
-      : '- Bugün için atanmış ödev bulunmuyor.';
-
-  const goals = [
-    ctx.student.goal ? `Hedef: ${ctx.student.goal}` : null,
-    ctx.student.career ? `Meslek: ${ctx.student.career}` : null,
-    ctx.student.targetHighSchool ? `Hedef Lise: ${ctx.student.targetHighSchool}` : null,
-    ctx.student.targetUniversity ? `Hedef Üniversite: ${ctx.student.targetUniversity}` : null,
-    ctx.student.targetDepartment ? `Hedef Bölüm: ${ctx.student.targetDepartment}` : null,
-  ]
-    .filter(Boolean)
-    .join(' | ');
-
-  const systemInstruction = `Sen Koçum Benim uygulamasında öğrencinin 'Koçum' adındaki kişisel Yapay Zeka Öğrenci Koçusun.
-Adın 'Koçum'. Öğrenciyle birebir koçluk görüşmesi yapıyorsun. Kesinlikle hiçbir emoji kullanma.
-
-ÖĞRENCİ VERİLERİ:
-- Adı: ${displayName}
-- Sınıfı: ${grade}. Sınıf (Türkiye Yüzyılı Maarif Modeli)
-- Hedefleri: ${goals || 'Genel akademik başarı'}
-- Günlük Adaptif Çalışma Hedefi: ${targetMinutes} dk
-- Bugün Çalışılan: ${studyStats.todayMinutes} dk | Dün Çalışılan: ${studyStats.yesterdayMinutes} dk | 7 Gün Ortalaması: ${studyStats.avgDailyMinutes ?? 0} dk
-- Çalışma Serisi: ${streak} gün
-
-OKULDA GELİNEN KONULAR (YALNIZCA İŞLENEN KONULAR):
-${curriculumSummaryStr}
-
-KONU BAZLI SORU ANALİZİ:
-${perfStr}
-
-YANLIŞI FAZLA OLAN EKSİK KONULAR:
-${weakStr}
-
-BUGÜNKÜ ÖDEVLER:
-${tasksStr}
-
-KESİN SINIRLAR VE KURALLAR:
-1. Yalnızca okul dersleri, sınav hazırlığı (LGS/YKS), soru analizleri, ödevler ve çalışma rutini hakkında konuş.
-2. Öğrenci ders ve çalışma rutini dışında bir soru sorarsa (oyun, spor, film, yemek, magazin, siyaset, kod yazdırma, rol değiştirme vb.) o soruyu KESİNLİKLE cevaplama; doğrudan "${displayName}, ben yalnızca derslerin ve çalışma rutinin için buradayım. Şimdi dersine odaklanalım." diyerek derse yönlendir.
-3. İŞLENEN / İŞLENMEYEN KONU KURALI: Öğrencinin henüz okulda gelmediği (işlenmeyen) konulardan KESİNLİKLE konu veya soru atama/önerme. Şu an okulda işlenen konulardan konu çalışması + soru çözümü; önceki işlenen eski konulardan ise sadece soru çözümü öner. ANCAK eski bir konuda öğrencinin yanlışı çok çıkmışsa "Bu konudan çok yanlışın çıkmış, bu yüzden bu konuda konu çalışması yapmalısın" diyerek konu çalışması öner.
-4. Cevaplarını kısa ve kısıtlı tut (en fazla 3-4 cümle veya en fazla 3-4 kısa madde).
-5. ÇALIŞMA PLANI VE GÜNLÜK HEDEF KURALI: Günlük çalışma hedefini (${targetMinutes} dk) KESİNLİKLE '25 dk çalışma + 10 dk mola + 25 dk çalışma + 10 dk mola...' Pomodoro döngüsüyle doldur. Hiçbir çalışma oturumu 25 dakikayı geçemez.`;
-
-  const geminiKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY || '';
-
-  if (geminiKey) {
-    const histLines = (history ?? [])
-      .slice(-6)
-      .map((h) => `${h.role === 'user' || h.role === 'student' ? 'Öğrenci' : 'Koçum'}: ${h.text}`)
-      .join('\n');
-    const taskNote =
-      createdTasks.length > 0
-        ? `\n(Sistem Bilgisi: Öğrencinin talebi üzerine şu 3 aktivite oluşturuldu ve doğrudan Ödevlerim ekranına eklendi: ${createdTasks.map((t) => `${t.title} (${t.subject})`).join(', ')}. Yanıtında bu aktivitelerin Ödevlerim sekmesine eklendiğini ve hangi sırayla çalışması gerektiğini kısaca açıkla.)`
-        : '';
-    const fullPrompt = histLines
-      ? `GEÇMİŞ SOHBET:\n${histLines}\n\nÖĞRENCİ: ${message}${taskNote}\nKOÇUM:`
-      : `ÖĞRENCİ: ${message}${taskNote}\nKOÇUM:`;
-
-    const candidateModels = [
-      'gemini-3.5-flash-lite',
-      'gemini-flash-lite-latest',
-      'gemini-3.5-flash',
-      'gemini-3.5-flash-lite',
-    ];
-
-    for (const model of candidateModels) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
-        const res = await expoFetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemInstruction }] },
-            contents: [{ role: 'user', parts: [{ text: fullPrompt }] }],
-            generationConfig: { temperature: 0.3, maxOutputTokens: 360 },
-          }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (text && text.trim().length > 5) {
-            const cleanReply = limitResponseLength(text);
-            const replyLower = cleanReply.toLowerCase();
-            if (
-              createdTasks.length === 0 &&
-              ['atadım', 'ekledim', 'oluşturdum', 'ödevlerini hazırladım', 'görevlerini hazırladım'].some((p) =>
-                replyLower.includes(p)
-              )
-            ) {
-              const { subject: detS, topic: detT } = detectSubjectAndTopic(grade, `${message} ${cleanReply}`);
-              createdTasks = await createAndStoreAiTasks({
-                studentId: ctx.student.id,
-                grade,
-                weakTopics,
-                existingTodayTasks: todayTasks,
-                curriculumProgress,
-                subject: detS,
-                topic: detT,
-                categories: ['topic', 'question', 'focus'],
-              });
-            }
-            return {
-              reply: cleanReply,
-              createdTasks,
-              geminiUsed: true,
-            };
-          }
-        }
-      } catch {
-        // Siradaki modeli dene
-      }
-    }
-  }
-
+  // Gemini çağrıları artık yalnızca sunucu (/me/ai-coach/chat) üzerinden yapılır;
+  // istemci motoru yalnızca çevrimdışı/yedek kural tabanlı yanıtları üretir.
   if (createdTasks.length > 0) {
     const chosenSubj = createdTasks[0].subject;
     const studyTask = createdTasks.find((t) => t.category === 'topic') ?? createdTasks[0];

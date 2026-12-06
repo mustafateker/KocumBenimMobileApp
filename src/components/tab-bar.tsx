@@ -121,7 +121,13 @@ function TabButton({
           />
         )}
       </Animated.View>
-      <Txt variant="tiny" color={focused ? Accent : Palette.textFaint}>
+      <Txt
+        variant="tiny"
+        color={focused ? Accent : Palette.textFaint}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.82}
+      >
         {meta.label}
       </Txt>
     </Pressable>

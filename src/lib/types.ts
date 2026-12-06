@@ -1,3 +1,6 @@
+import type { CoachTone, MainDistraction, PeakWindow } from './student-mode';
+import type { StudyPlanItem } from './study-plan';
+
 /**
  * Backend API'sinin dondurdugu veri sekilleri — docs API_SPEC.md ile birebir.
  * Ogrenci arayuzunde ders secimi yok; soru ve odak oturumlarinda `subject` sunucu
@@ -26,6 +29,11 @@ export type Student = {
   motivationSources: string[];
   /** Her ders için öğrencinin okulda şu an geldiği son konu: { "Matematik": "Kareköklü İfadeler", ... } */
   curriculumProgress?: Record<string, string>;
+  coachTone?: CoachTone | null;
+  peakWindow?: PeakWindow | null;
+  mainDistraction?: MainDistraction | null;
+  locale?: string | null;
+  coachNotes?: string[] | null;
   onboardingCompletedAt: string | null;
   /** İlk değer anı (ilk odak, ilk soru ya da ilk tamamlanan görev); null ise öğrenci henüz başlamadı. */
   firstValueAt?: string | null;
@@ -77,7 +85,13 @@ export type OnboardingInput = {
   commitmentDuration?: string;
   motivation?: string[];
   curriculumProgress?: Record<string, string>;
+  coachTone?: CoachTone;
+  peakWindow?: PeakWindow;
+  mainDistraction?: MainDistraction;
+  locale?: string;
 };
+
+export type FocusFeedback = 'smooth' | 'hard' | 'distracted';
 
 /** Kayıttan sonra tek tek sorulan profil cevapları (`PATCH /me`). */
 export type ProfileAnswersInput = {
@@ -90,6 +104,10 @@ export type ProfileAnswersInput = {
   commitmentDuration?: string;
   disciplineMeaning?: string[];
   motivationSources?: string[];
+  coachTone?: CoachTone;
+  peakWindow?: PeakWindow;
+  mainDistraction?: MainDistraction;
+  locale?: string;
 };
 
 /** "Profilimi Düzenle": profil cevaplarına ek olarak İlk Kurulum'daki ad, soyad ve sınıf (`PATCH /me`). */
@@ -376,12 +394,19 @@ export type AiCoachContext = {
   geminiConfigured: boolean;
 };
 
+export type AiChatQuickOption = {
+  label: string;
+  value: string;
+};
+
 export type AiChatMessage = {
   id: string;
   role: 'student' | 'raccoon';
   text: string;
   timestamp: string;
   createdTasks?: Task[];
+  createdPlanItems?: StudyPlanItem[];
+  quickOptions?: AiChatQuickOption[];
   geminiUsed?: boolean;
 };
 

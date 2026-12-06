@@ -1,6 +1,14 @@
-import { DAILY_HOURS, PROFILE_QUESTION_STEPS, type ProfileQuestionKey } from '@/features/onboarding/data';
+import {
+  COMMITMENT_DURATIONS,
+  DAILY_HOURS,
+  DISCIPLINE_MEANINGS,
+  MOTIVATIONS,
+  PROFILE_QUESTION_STEPS,
+  type ProfileQuestionKey,
+} from '@/features/onboarding/data';
+import { getActiveLocale, getDict } from '@/i18n';
 import { parseGradeNumber } from '@/lib/maarif-curriculum';
-import { gradeDisplayLabel, isNoExamStudent } from '@/lib/student-mode';
+import { coachToneLabel, gradeDisplayLabel, isNoExamStudent, type CoachTone } from '@/lib/student-mode';
 import type { ProfileAnswersInput, ProfileEditInput, Student } from '@/lib/types';
 
 /**
@@ -85,21 +93,23 @@ export function answerPatch(key: AnswerKey, d: AnswerDraft): ProfileAnswersInput
 // --- Profilimi Düzenle ---
 
 /** Profilden değiştirilebilen bilgiler: İlk Kurulum'dakiler ve sonradan sorulan cevaplar. */
-export type EditableField = 'name' | 'grade' | 'dailyHours' | AnswerKey;
+export type EditableField = 'name' | 'grade' | 'dailyHours' | 'coachTone' | AnswerKey;
 
 export type EditDraft = AnswerDraft & {
   firstName: string;
   lastName: string;
   grade: string;
   dailyHours: string;
+  coachTone: CoachTone;
 };
 
 export const EDITABLE_FIELD_LABEL: Record<EditableField, string> = {
   name: 'Ad Soyad',
-  grade: 'Sınıf',
+  grade: 'Mod / Sınıf',
   dailyHours: 'Günlük çalışma süresi',
+  coachTone: 'Koçum yaklaşımı',
   commitmentDuration: 'Çalışma kararlılığım',
-  goal: 'En büyük hedefim',
+  goal: 'Odak amacım / Hedefim',
   career: 'Hayalimdeki meslek',
   highSchool: 'Hedef lisem',
   university: 'Hedef üniversitem',
@@ -116,14 +126,15 @@ export type ProfileEditSection = { title: string; fields: EditableField[] };
 
 /** Düzenleme ekranındaki bölümler; okul hedefleri sınıfa göre (profil kartlarıyla aynı kural). */
 export function profileEditSections(grade: string | null | undefined): ProfileEditSection[] {
-  const targets: EditableField[] = isNoExamStudent(grade)
+  const noExam = isNoExamStudent(grade);
+  const targets: EditableField[] = noExam
     ? []
     : parseGradeNumber(grade) <= 8
       ? ['highSchool']
       : ['university', 'department'];
   return [
-    { title: 'Kişisel Bilgiler', fields: ['name', 'grade'] },
-    { title: 'Hedeflerim', fields: ['goal', ...targets, 'career'] },
+    { title: 'Kişisel Bilgiler', fields: ['name', 'grade', 'coachTone'] },
+    { title: noExam ? 'Odak Amacım' : 'Hedeflerim', fields: noExam ? ['goal'] : ['goal', ...targets, 'career'] },
     { title: 'Çalışma Düzenim', fields: ['dailyHours', 'commitmentDuration'] },
     { title: 'Çalışma Pusulam', fields: ['disciplineMeaning', 'motivation'] },
   ];
@@ -158,6 +169,7 @@ export function editDraftFromStudent(s: Student): EditDraft {
     grade: s.grade ?? '',
     // Eski kayıtlardaki "2 saat" gibi değerler yeni aralıklarda seçili görünmez; öğrenci yeniden seçer.
     dailyHours: s.dailyHours ?? '',
+    coachTone: s.coachTone ?? 'supportive',
   };
 }
 
@@ -169,6 +181,8 @@ export function isEditValid(field: EditableField, d: EditDraft): boolean {
       return d.grade.trim().length > 0;
     case 'dailyHours':
       return DAILY_HOURS.includes(d.dailyHours);
+    case 'coachTone':
+      return Boolean(d.coachTone);
     default:
       return isAnswerValid(field, d);
   }
@@ -186,6 +200,8 @@ export function editPatch(field: EditableField, d: EditDraft): ProfileEditInput 
       return { grade: d.grade.trim().slice(0, 40) };
     case 'dailyHours':
       return { dailyHours: d.dailyHours.slice(0, 40) };
+    case 'coachTone':
+      return { coachTone: d.coachTone };
     default:
       return answerPatch(field, d);
   }
@@ -220,21 +236,40 @@ export function isPatchApplied(patch: ProfileEditInput, s: Student): boolean {
 
 /** Düzenleme listesinde alanın altında görünen değer; boşsa null. */
 export function fieldDisplayValue(field: EditableField, s: Student): string | null {
+  const dict = getDict(getActiveLocale());
   const text = (value?: string | null) => (value && value.trim() ? value.trim() : null);
-  const list = (values?: string[] | null) => (values && values.length > 0 ? values.join(', ') : null);
+  const mapList = (values: string[] | null | undefined, canonical: readonly string[], localized: readonly string[]) => {
+    if (!values || values.length === 0) return null;
+    return values
+      .map((v) => {
+        const idx = canonical.indexOf(v);
+        return idx >= 0 && idx < localized.length ? localized[idx] : v;
+      })
+      .join(', ');
+  };
   switch (field) {
     case 'name': {
       const { firstName, lastName } = splitStudentName(s);
       return text(`${firstName} ${lastName}`);
     }
     case 'grade':
-      return gradeDisplayLabel(s.grade);
-    case 'dailyHours':
-      return text(s.dailyHours);
-    case 'commitmentDuration':
-      return text(s.commitmentDuration);
+      return gradeDisplayLabel(s.grade, s.goal);
+    case 'dailyHours': {
+      const raw = text(s.dailyHours);
+      if (!raw) return null;
+      const idx = DAILY_HOURS.indexOf(raw);
+      return idx >= 0 ? dict.onboarding.dailyHourOptions[idx] : raw;
+    }
+    case 'coachTone':
+      return coachToneLabel(s.coachTone);
+    case 'commitmentDuration': {
+      const raw = text(s.commitmentDuration);
+      if (!raw) return null;
+      const idx = COMMITMENT_DURATIONS.indexOf(raw);
+      return idx >= 0 ? dict.onboarding.commitmentOptions[idx] : raw;
+    }
     case 'goal':
-      return text(s.goal);
+      return isNoExamStudent(s.grade) ? gradeDisplayLabel(s.grade, s.goal) : text(s.goal);
     case 'career':
       return text(s.career);
     case 'highSchool':
@@ -244,8 +279,8 @@ export function fieldDisplayValue(field: EditableField, s: Student): string | nu
     case 'department':
       return text(s.targetDepartment);
     case 'disciplineMeaning':
-      return list(s.disciplineMeaning);
+      return mapList(s.disciplineMeaning, DISCIPLINE_MEANINGS, dict.onboarding.disciplineOptions);
     case 'motivation':
-      return list(s.motivationSources);
+      return mapList(s.motivationSources, MOTIVATIONS, dict.onboarding.motivationOptions);
   }
 }

@@ -3,6 +3,7 @@ import * as Haptics from 'expo-haptics';
 import { useEffect, useState } from 'react';
 import { Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
 
+import { fmt, useI18n } from '@/i18n';
 import {
   dismissPlayReviewPrompt,
   submitPlayReviewAndOpenStore,
@@ -24,17 +25,12 @@ import { GhostButton, NeonButton, PressScale } from './button';
 import { RaccoonIcon } from './raccoon-icon';
 import { TextField, Txt } from './ui';
 
-const QUICK_TAGS = [
-  'Koçum çok faydalı',
-  'Ödev takibi harika',
-  'Ders çalışmayı sevdirdi',
-];
-
 /**
- * Kullanıcı Koçum (AI Koç) ekranını kullandıktan sonra başka bir ekrana ilk geçtiğinde
- * açılan ikna edici Google Play değerlendirme ve yorum popup'ı.
+ * Kullanıcı Koçum ekranını kullandıktan sonra başka bir ekrana ilk geçtiğinde
+ * açılan değerlendirme ve yorum popup'ı.
  */
 export function PlayReviewPrompt() {
+  const { dict } = useI18n();
   const { user } = useSession();
   const [visible, setVisible] = useState(false);
   const [rating, setRating] = useState(5);
@@ -107,17 +103,17 @@ export function PlayReviewPrompt() {
             <View style={styles.playBadge}>
               <Ionicons name={isIos ? 'logo-apple-appstore' : 'logo-google-playstore'} size={13} color={Accent} />
               <Txt variant="tiny" color={Accent}>
-                {storeName} Değerlendirmesi
+                {fmt(dict.misc.reviewBadge, { store: storeName })}
               </Txt>
             </View>
           </View>
 
           <View style={styles.copyWrap}>
             <Txt variant="section" center>
-              Koçum Senin İçin Çalışıyor!
+              {dict.misc.reviewTitle}
             </Txt>
             <Txt variant="small" color={Palette.textDim} center>
-              {`Yapay zeka koçun Koçum ile çalışma planını ve konu analizlerini hazırladık. Deneyimini puanlayıp görüşlerini paylaşman, senin gibi binlerce öğrencinin hedeflerine ulaşmasına güç katıyor.`}
+              {dict.misc.reviewBody}
             </Txt>
           </View>
 
@@ -149,7 +145,7 @@ export function PlayReviewPrompt() {
 
           {/* Hızlı Yorum Etiketleri */}
           <View style={styles.tagsRow}>
-            {QUICK_TAGS.map((tag) => (
+            {dict.misc.reviewTags.map((tag) => (
               <PressScale key={tag} onPress={() => handleAddTag(tag)} scaleTo={0.95}>
                 <View style={styles.tagChip}>
                   <Txt variant="tiny" color={Palette.textDim}>
@@ -165,7 +161,7 @@ export function PlayReviewPrompt() {
             <TextField
               value={comment}
               onChangeText={setComment}
-              placeholder="Deneyimini veya yorumunu yazabilirsin..."
+              placeholder={dict.misc.reviewPlaceholder}
               multiline
               style={styles.commentInput}
             />
@@ -174,7 +170,7 @@ export function PlayReviewPrompt() {
           {/* Aksiyon Butonları */}
           <View style={styles.actionsCol}>
             <NeonButton
-              label={isIos ? 'Değerlendirmeyi Gönder' : `${storeName}'de Değerlendir ve Gönder`}
+              label={dict.misc.reviewSubmitBtn}
               icon="star"
               color={Accent}
               size="lg"
@@ -183,7 +179,7 @@ export function PlayReviewPrompt() {
               full
             />
             <GhostButton
-              label="Daha Sonra Hatırlat"
+              label={dict.misc.reviewLaterBtn}
               color={Palette.textDim}
               onPress={() => dismissPlayReviewPrompt()}
               full

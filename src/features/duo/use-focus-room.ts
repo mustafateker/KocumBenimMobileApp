@@ -12,6 +12,7 @@ import {
   reactionMessage,
   unseenPartnerReactions,
 } from '@/features/duo/room';
+import { getActiveLocale, getDict } from '@/i18n';
 import { trackEvent } from '@/lib/analytics';
 import { getFocusRoom, leaveFocusRoom, sendFocusRoomHeartbeat, sendFocusRoomReaction } from '@/lib/api';
 import type { FocusRoom, FocusRoomPhase, FocusRoomReactionKind } from '@/lib/types';
@@ -91,7 +92,8 @@ export function useFocusRoom(roomId: number | null, timer: RoomTimerState, mode:
     if (at < appliedAtRef.current) return;
     appliedAtRef.current = at;
     setRoom(next);
-    const name = next.partner?.name ?? 'Arkadaşın';
+    const duoDict = getDict(getActiveLocale()).duo;
+    const name = next.partner?.name ?? duoDict.friendFallback;
     let nextToast: RoomToast | null = null;
 
     // Arkadaşın durumu değiştiyse (odak sırasında) kısa bir haber.
@@ -106,14 +108,14 @@ export function useFocusRoom(roomId: number | null, timer: RoomTimerState, mode:
           id: `left-${next.id}`,
           kind: 'partnerLeft',
           title: name,
-          message: 'planı yarıda bıraktı. Sen devam et, XP’n yine kaydedilir.',
+          message: duoDict.toastLeft,
         };
       } else if (!prev.completed && flags.completed) {
         nextToast = {
           id: `done-${next.id}`,
           kind: 'partnerDone',
           title: name,
-          message: 'planı bitirdi, seni bekliyor!',
+          message: duoDict.toastDone,
         };
       }
     }

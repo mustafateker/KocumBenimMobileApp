@@ -18,6 +18,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AnimatedSplash } from '@/components/animated-splash';
 import { AppErrorBoundary } from '@/components/app-error-boundary';
 import { UpdatePrompt } from '@/components/update-prompt';
+import { hydrateLocale } from '@/i18n';
 import { trackScreen } from '@/lib/analytics';
 import { installCrashReporter } from '@/lib/crash-reporter';
 import { ErrorDialogProvider } from '@/lib/error-dialog';
@@ -64,6 +65,10 @@ export default function RootLayout() {
   const [splashVisible, setSplashVisible] = useState(true);
   const pathname = usePathname();
   const lastTrackedPathRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    void hydrateLocale();
+  }, []);
 
   useEffect(() => {
     if (!pathname || pathname === lastTrackedPathRef.current) return;

@@ -5,6 +5,7 @@ import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, TextInpu
 import { GhostButton, IconButton, NeonButton, PressScale } from '@/components/button';
 import { Txt } from '@/components/ui';
 import { MAX_PLAN_SESSIONS, MIN_PLAN_SESSIONS } from '@/features/focus/plan';
+import { useI18n } from '@/i18n';
 import { topicsForSubject, type PlanFormOptions } from '@/features/study-plan/plan-options';
 import { SelectField } from '@/features/study-plan/select-field';
 import {
@@ -83,6 +84,7 @@ export function PlanItemSheet({
   onSave: (draft: PlanDraft) => void;
   onDelete?: (item: StudyPlanItem) => void;
 }) {
+  const { dict } = useI18n();
   const singleCategory = options.categories.length === 1 ? options.categories[0] : null;
   const initialKind = formKind(editing?.kind) ?? singleCategory;
   const initialTotal = editing ? null : defaultTotalMinutes(dailyMinutes, plannedMinutes);
@@ -153,8 +155,8 @@ export function PlanItemSheet({
 
   // Eksik bilgi: "Planla" düğmesinin üstünde ne gerektiği yazar.
   let missing: string | null = null;
-  if (!kind) missing = 'Ne çalışacağını seç';
-  else if (kind === 'pomodoro' && note.trim().length < 2) missing = 'Ne çalışacağını kısaca yaz';
+  if (!kind) missing = dict.plan.whatToWorkOn;
+  else if (kind === 'pomodoro' && note.trim().length < 2) missing = dict.plan.missingNote;
   else if (kind === 'konu' && !subject) missing = 'Ders seç';
   else if (kind === 'konu' && !topic) missing = 'Konu seç';
   else if (kind === 'soru' && !subject) missing = 'Ders seç';
@@ -221,9 +223,9 @@ export function PlanItemSheet({
           <View style={styles.sheet}>
             <View style={styles.header}>
               <View style={styles.flex}>
-                <Txt variant="section">{editing ? 'Planı Düzenle' : 'Plan Oluştur'}</Txt>
+                <Txt variant="section">{editing ? dict.plan.editPlanTitle : dict.plan.createBtn}</Txt>
                 <Txt variant="tiny" color={Palette.textDim}>
-                  Ne çalışacağını seç, Koçum oturumlarını ayarlasın
+                  {dict.plan.createPlanSub}
                 </Txt>
               </View>
               <PressScale onPress={onClose} scaleTo={0.9} hitSlop={8}>
@@ -285,11 +287,11 @@ export function PlanItemSheet({
 
               {/* Pomodoro kişisel çalışma: kısa açıklama */}
               {kind === 'pomodoro' ? (
-                <Field label="Ne üzerinde çalışacaksın?">
+                <Field label={dict.plan.whatToWorkOn}>
                   <TextInput
                     value={note}
                     onChangeText={setNote}
-                    placeholder="Örn: İngilizce kelime, kitap okuma, proje"
+                    placeholder={dict.plan.workNotePlaceholder}
                     placeholderTextColor={Palette.textFaint}
                     style={styles.input}
                     maxLength={60}
@@ -386,22 +388,22 @@ export function PlanItemSheet({
                 <View style={styles.techCard}>
                   <View style={styles.techHead}>
                     <Txt variant="bodyStrong" style={styles.flex}>
-                      Oturum Tekniği
+                      {dict.plan.sessionTechnique}
                     </Txt>
                     <View style={styles.coachBadge}>
                       <Ionicons name="sparkles" size={12} color={DetailAccent} />
                       <Txt variant="tiny" color={Accent}>
-                        Koçum önerisi
+                        {dict.plan.kocumSuggestion}
                       </Txt>
                     </View>
                   </View>
 
-                  <Field label="Oturum süresi">
+                  <Field label={dict.plan.sessionDurationLabel}>
                     <View style={styles.wrapRow}>
                       {sessionOptions.map((m) => (
                         <Chip
                           key={m}
-                          label={`${m} dk`}
+                          label={`${m} ${dict.common.minShort}`}
                           selected={sessionMinutes === m}
                           onPress={() => {
                             setSessionMinutes(m);
@@ -414,9 +416,9 @@ export function PlanItemSheet({
 
                   <View style={styles.counterRow}>
                     <View style={styles.flex}>
-                      <Txt variant="smallStrong">Oturum sayısı</Txt>
+                      <Txt variant="smallStrong">{dict.home.sessionCountLabel}</Txt>
                       <Txt variant="tiny" color={Palette.textDim}>
-                        Arka arkaya kaç oturum?
+                        {dict.plan.sessionCountPrompt}
                       </Txt>
                     </View>
                     <IconButton
@@ -446,12 +448,12 @@ export function PlanItemSheet({
                   </View>
 
                   {sessions > 1 ? (
-                    <Field label="Mola süresi">
+                    <Field label={dict.plan.breakDurationLabel}>
                       <View style={styles.wrapRow}>
                         {PLAN_BREAK_OPTIONS.map((m) => (
                           <Chip
                             key={m}
-                            label={`${m} dk`}
+                            label={`${m} ${dict.common.minShort}`}
                             selected={breakMinutes === m}
                             onPress={() => {
                               setBreakMinutes(m);
@@ -468,11 +470,11 @@ export function PlanItemSheet({
                       <Ionicons name="hourglass-outline" size={18} color={DetailAccent} />
                     </View>
                     <View style={styles.flex}>
-                      <Txt variant="smallStrong">Toplam çalışma süresi</Txt>
+                      <Txt variant="smallStrong">{dict.plan.totalWorkTime}</Txt>
                       <Txt variant="tiny" color={Palette.textDim}>
                         {sessions > 1
-                          ? `${sessions} oturum × ${sessionMinutes} dk · aralarda ${breakMinutes} dk mola`
-                          : `Tek oturum · ${sessionMinutes} dk`}
+                          ? `${sessions} × ${sessionMinutes} ${dict.common.minShort} · ${breakMinutes} ${dict.common.minShort} ${dict.plan.breakLabel}`
+                          : `1 × ${sessionMinutes} ${dict.common.minShort}`}
                       </Txt>
                     </View>
                     <Txt variant="section" color={Palette.text}>
@@ -487,7 +489,7 @@ export function PlanItemSheet({
                   <View style={styles.deleteRow}>
                     <Ionicons name="trash-outline" size={16} color={Palette.pink} />
                     <Txt variant="smallStrong" color={Palette.pink}>
-                      Planı sil
+                      {dict.plan.deletePlanTitle}
                     </Txt>
                   </View>
                 </PressScale>
@@ -500,9 +502,9 @@ export function PlanItemSheet({
               </Txt>
             ) : null}
             <View style={styles.actions}>
-              <GhostButton label="Vazgeç" onPress={onClose} style={styles.flex} full />
+              <GhostButton label={dict.common.cancel} onPress={onClose} style={styles.flex} full />
               <NeonButton
-                label={editing ? 'Kaydet' : 'Planla'}
+                label={editing ? dict.common.save : dict.plan.scheduleBtn}
                 icon={editing ? undefined : 'calendar-number'}
                 color={Accent}
                 onPress={handleSave}

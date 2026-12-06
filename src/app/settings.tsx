@@ -7,6 +7,8 @@ import { AppDialog } from '@/components/app-dialog';
 import { GhostButton, NeonButton, PressScale } from '@/components/button';
 import { Screen, ScreenHeader } from '@/components/screen';
 import { Card, IconBubble, SectionLabel, TextField, Txt } from '@/components/ui';
+import { LOCALE_META, SUPPORTED_LOCALES, useI18n, type AppLocale } from '@/i18n';
+import { LEGAL_CONTENT } from '@/i18n/legal-content';
 import { changePassword, deleteAccount, getPreferences, patchMe, patchPreferences } from '@/lib/api';
 import { ApiError } from '@/lib/api-client';
 import { useShowExamCountdown } from '@/lib/countdown-settings';
@@ -31,6 +33,21 @@ export default function Settings() {
   const student = useStudent();
   const router = useRouter();
   const { user, signOut, setUser, authProvider } = useSession();
+  const { locale, dict, setLocale } = useI18n();
+  const [langPickerOpen, setLangPickerOpen] = useState(false);
+
+  const handleSelectLocale = useCallback(
+    async (next: AppLocale) => {
+      await setLocale(next);
+      setLangPickerOpen(false);
+      if (user?.role === 'student') {
+        patchMe({ locale: next })
+          .then((updated) => setUser(updated))
+          .catch(() => {});
+      }
+    },
+    [setLocale, user?.role, setUser]
+  );
   const { showMessage, showError } = useErrorDialog();
   const { isPro, presentPaywall, restorePurchases } = useSubscription();
 
@@ -60,16 +77,16 @@ export default function Settings() {
     try {
       const success = await restorePurchases();
       if (success) {
-        showMessage('Satın Alımlar Geri Yüklendi', 'Koçum Pro üyeliğiniz başarıyla etkinleştirildi.');
+        showMessage(dict.errors.restoreSuccessTitle, dict.errors.restoreSuccessMsg);
       } else {
-        showMessage('Abonelik Bulunamadı', 'Bu hesapla ilişkili aktif bir Koçum Pro aboneliği bulunamadı.');
+        showMessage(dict.errors.restoreNotFoundTitle, dict.errors.restoreNotFoundMsg);
       }
     } catch (err) {
       showError(err, { title: 'Geri yükleme başarısız', code: 'RESTORE_PURCHASES' });
     } finally {
       setRestoring(false);
     }
-  }, [restoring, restorePurchases, showMessage, showError]);
+  }, [restoring, restorePurchases, showMessage, showError, dict]);
 
   useEffect(() => {
     if (!user) return;
@@ -97,11 +114,11 @@ export default function Settings() {
   const submitPassword = useCallback(async () => {
     if (savingPassword) return;
     if (!currentPassword) {
-      showMessage('Eksik bilgi', 'Mevcut parolanı gir.');
+      showMessage(dict.errors.missingInfoTitle, dict.errors.enterCurrentPass);
       return;
     }
     if (newPassword.length < 4) {
-      showMessage('Parola çok kısa', 'Yeni parola en az 4 karakter olmalı.');
+      showMessage(dict.errors.shortPasswordTitle, dict.errors.shortPasswordMsg);
       return;
     }
     setSavingPassword(true);
@@ -110,17 +127,17 @@ export default function Settings() {
       setChangingPassword(false);
       setCurrentPassword('');
       setNewPassword('');
-      showMessage('Parola güncellendi', 'Yeni parolan kaydedildi.');
+      showMessage(dict.errors.passwordUpdatedTitle, dict.errors.passwordUpdatedMsg);
     } catch (err) {
       if (err instanceof ApiError && (err.code === 'INVALID_CREDENTIALS' || err.status === 401 || err.status === 403)) {
-        showMessage('Parola değiştirilemedi', 'Mevcut parola hatalı.');
+        showMessage(dict.errors.actionFailedTitle, dict.errors.wrongCurrentPassMsg);
       } else {
         showError(err, { title: 'Parola değiştirilemedi', code: 'PASSWORD_CHANGE' });
       }
     } finally {
       setSavingPassword(false);
     }
-  }, [savingPassword, newPassword, currentPassword, showMessage, showError]);
+  }, [savingPassword, newPassword, currentPassword, showMessage, showError, dict]);
 
   const [editingParentEmail, setEditingParentEmail] = useState(false);
   const [parentEmailInput, setParentEmailInput] = useState(student.parentEmail ?? '');
@@ -130,7 +147,7 @@ export default function Settings() {
     if (savingParentEmail) return;
     const email = parentEmailInput.trim();
     if (email && !EMAIL_RE.test(email)) {
-      showMessage('Geçersiz e-posta', 'Geçerli bir veli e-posta adresi gir.');
+      showMessage(dict.errors.invalidEmailTitle, dict.errors.invalidEmailMsg);
       return;
     }
     setSavingParentEmail(true);
@@ -143,7 +160,7 @@ export default function Settings() {
     } finally {
       setSavingParentEmail(false);
     }
-  }, [savingParentEmail, parentEmailInput, setUser, showMessage, showError]);
+  }, [savingParentEmail, parentEmailInput, setUser, showMessage, showError, dict]);
 
   const confirmDelete = useCallback(() => {
     if (deleting) return;
@@ -175,21 +192,21 @@ export default function Settings() {
   return (
     <Screen>
       <ScreenHeader
-        title="Ayarlar"
-        subtitle="Hesabını ve tercihlerini yönet"
+        title={dict.settings.title}
+        subtitle={dict.settings.subtitle}
         onBack={() => (router.canGoBack() ? router.back() : router.replace('/student'))}
       />
 
       {/* Hesap */}
       <View style={styles.section}>
-        <SectionLabel>Hesap</SectionLabel>
+        <SectionLabel>{dict.settings.accountSection}</SectionLabel>
         <Card style={styles.list}>
-          <SettingRow icon="person-outline" label="Kullanıcı adı" trailing={student.email ?? '—'} />
+          <SettingRow icon="person-outline" label={dict.settings.usernameLabel} trailing={student.email ?? '—'} />
           <PressScale onPress={() => setEditingParentEmail((c) => !c)}>
             <SettingRow
               icon="people-outline"
-              label="Veli E-postası"
-              trailing={editingParentEmail ? undefined : (student.parentEmail ?? 'Ekle')}
+              label={dict.settings.parentEmailLabel}
+              trailing={editingParentEmail ? undefined : (student.parentEmail ?? dict.settings.addLabel)}
               chevron
             />
           </PressScale>
@@ -199,15 +216,12 @@ export default function Settings() {
               <TextField
                 value={parentEmailInput}
                 onChangeText={setParentEmailInput}
-                placeholder="veli@ornek.com"
+                placeholder="parent@example.com"
                 keyboardType="email-address"
                 autoCapitalize="none"
               />
-              <Txt variant="small" color={Palette.textDim}>
-                İlerleme raporların bu adrese gönderilebilir.
-              </Txt>
               <NeonButton
-                label={savingParentEmail ? 'Kaydediliyor…' : 'Kaydet'}
+                label={savingParentEmail ? dict.common.saving : dict.common.save}
                 color={Accent}
                 disabled={savingParentEmail}
                 onPress={submitParentEmail}
@@ -217,7 +231,7 @@ export default function Settings() {
           ) : null}
 
           <PressScale onPress={() => setChangingPassword((c) => !c)}>
-            <SettingRow icon="lock-closed-outline" label="Parolayı Değiştir" chevron />
+            <SettingRow icon="lock-closed-outline" label={dict.settings.changePasswordLabel} chevron />
           </PressScale>
 
           {changingPassword ? (
@@ -225,12 +239,17 @@ export default function Settings() {
               <TextField
                 value={currentPassword}
                 onChangeText={setCurrentPassword}
-                placeholder="Mevcut parola"
+                placeholder={dict.settings.currentPasswordPlaceholder}
                 secureTextEntry
               />
-              <TextField value={newPassword} onChangeText={setNewPassword} placeholder="Yeni parola" secureTextEntry />
+              <TextField
+                value={newPassword}
+                onChangeText={setNewPassword}
+                placeholder={dict.settings.newPasswordPlaceholder}
+                secureTextEntry
+              />
               <NeonButton
-                label={savingPassword ? 'Kaydediliyor…' : 'Parolayı Güncelle'}
+                label={savingPassword ? dict.common.saving : dict.settings.updatePasswordBtn}
                 color={Accent}
                 disabled={savingPassword}
                 onPress={submitPassword}
@@ -243,26 +262,26 @@ export default function Settings() {
 
       {/* Abonelik ve Plan */}
       <View style={styles.section}>
-        <SectionLabel>Abonelik ve Plan</SectionLabel>
+        <SectionLabel>{dict.settings.subscriptionSection}</SectionLabel>
         <Card style={styles.list}>
           <SettingRow
             icon={isPro ? 'sparkles' : 'ribbon-outline'}
-            label="Mevcut Plan"
-            trailing={isPro ? 'Koçum Pro' : 'Ücretsiz'}
+            label={dict.settings.currentPlan}
+            trailing={isPro ? dict.settings.proPlan : dict.settings.freePlan}
           />
           <PressScale onPress={handleManageOrUpgradeSubscription}>
             <SettingRow
               icon="diamond-outline"
-              label={isPro ? 'Aboneliği Yönet' : "Koçum Pro'ya Geç"}
-              trailing={isPro ? 'Aktif' : 'Yükselt'}
+              label={isPro ? dict.settings.manageSub : dict.settings.upgradeSub}
+              trailing={isPro ? dict.settings.activeLabel : dict.settings.upgradeLabel}
               chevron
             />
           </PressScale>
           <PressScale onPress={handleRestore} disabled={restoring}>
             <SettingRow
               icon="refresh-outline"
-              label="Satın Alımları Geri Yükle"
-              trailing={restoring ? 'Kontrol ediliyor...' : undefined}
+              label={dict.settings.restorePurchases}
+              trailing={restoring ? dict.settings.checking : undefined}
               chevron
             />
           </PressScale>
@@ -271,11 +290,11 @@ export default function Settings() {
 
       {/* Bildirim tercihleri */}
       <View style={styles.section}>
-        <SectionLabel>Bildirim Tercihleri</SectionLabel>
+        <SectionLabel>{dict.settings.notificationsSection}</SectionLabel>
         <Card style={styles.list}>
           <SettingRow
             icon="clipboard-outline"
-            label="Görev bildirimleri"
+            label={dict.settings.taskNotifs}
             control={
               <SettingsSwitch
                 value={prefs.taskNotifs}
@@ -285,7 +304,7 @@ export default function Settings() {
           />
           <SettingRow
             icon="flame-outline"
-            label="Seri hatırlatmaları"
+            label={dict.settings.streakNotifs}
             control={
               <SettingsSwitch
                 value={prefs.streakNotifs}
@@ -295,7 +314,7 @@ export default function Settings() {
           />
           <SettingRow
             icon="megaphone-outline"
-            label="Uygulama duyuruları"
+            label={dict.settings.announcements}
             control={
               <SettingsSwitch
                 value={prefs.announcements}
@@ -308,22 +327,60 @@ export default function Settings() {
 
       {/* Uygulama */}
       <View style={styles.section}>
-        <SectionLabel>Uygulama</SectionLabel>
+        <SectionLabel>{dict.settings.appSection}</SectionLabel>
         <Card style={styles.list}>
           <SettingRow
             icon="volume-high-outline"
-            label="Ses efektleri"
+            label={dict.settings.sound}
             control={
               <SettingsSwitch value={prefs.sound} onValueChange={(v) => togglePref('sound', v)} />
             }
           />
           <SettingRow
             icon="phone-portrait-outline"
-            label="Titreşim"
+            label={dict.settings.haptics}
             control={
               <SettingsSwitch value={prefs.haptics} onValueChange={(v) => togglePref('haptics', v)} />
             }
           />
+          <PressScale onPress={() => setLangPickerOpen((o) => !o)}>
+            <SettingRow
+              icon="language-outline"
+              label={dict.settings.languageTitle}
+              trailing={LOCALE_META[locale].nativeName}
+              chevron
+            />
+          </PressScale>
+          {langPickerOpen ? (
+            <View style={{ paddingHorizontal: Space.md, paddingBottom: Space.md, gap: 6 }}>
+              <Txt variant="tiny" color={Palette.textDim}>
+                {dict.settings.languageSubtitle}
+              </Txt>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {SUPPORTED_LOCALES.map((code) => {
+                  const active = code === locale;
+                  return (
+                    <PressScale key={code} onPress={() => void handleSelectLocale(code)} scaleTo={0.96}>
+                      <View
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderRadius: 14,
+                          borderWidth: 1,
+                          borderColor: active ? Accent : Palette.border,
+                          backgroundColor: active ? Accent + '18' : Palette.surface,
+                        }}
+                      >
+                        <Txt variant="tiny" color={active ? Accent : Palette.text}>
+                          {LOCALE_META[code].nativeName}
+                        </Txt>
+                      </View>
+                    </PressScale>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
           {isExamYearStudent(student?.grade) && (
             <SettingRow
               icon="timer-outline"
@@ -341,34 +398,38 @@ export default function Settings() {
 
       {/* Destek ve yasal */}
       <View style={styles.section}>
-        <SectionLabel>Destek ve Yasal</SectionLabel>
+        <SectionLabel>{dict.settings.supportSection}</SectionLabel>
         <Card style={styles.list}>
           <PressScale onPress={() => router.push('/help')}>
-            <SettingRow icon="help-circle-outline" label="Yardım & Destek" chevron />
+            <SettingRow icon="help-circle-outline" label={dict.settings.help} chevron />
           </PressScale>
           <PressScale onPress={() => router.push('/privacy-policy')}>
-            <SettingRow icon="shield-checkmark-outline" label="Gizlilik Politikası" chevron />
+            <SettingRow icon="shield-checkmark-outline" label={dict.settings.privacy} chevron />
           </PressScale>
           <PressScale onPress={() => router.push('/terms')}>
-            <SettingRow icon="document-text-outline" label="Kullanım Şartları" chevron />
+            <SettingRow icon="document-text-outline" label={dict.settings.terms} chevron />
           </PressScale>
           <PressScale onPress={() => router.push('/data-disclosure')}>
-            <SettingRow icon="reader-outline" label="Aydınlatma Metni" chevron />
+            <SettingRow icon="reader-outline" label={dict.settings.dataDisclosure} chevron />
           </PressScale>
           {__DEV__ ? (
             <PressScale onPress={() => router.push('/diagnostics')}>
-              <SettingRow icon="bug-outline" label="Hata Kayıtları" chevron />
+              <SettingRow
+                icon="bug-outline"
+                label={(LEGAL_CONTENT[locale] ?? LEGAL_CONTENT.en).diagnostics.menuLabel}
+                chevron
+              />
             </PressScale>
           ) : null}
-          <SettingRow icon="information-circle-outline" label="Sürüm" trailing="1.1.0" />
+          <SettingRow icon="information-circle-outline" label={dict.settings.versionLabel} trailing="1.1.0" />
         </Card>
       </View>
 
       {/* Tehlikeli bolge */}
       <View style={styles.section}>
-        <SectionLabel>Hesap İşlemleri</SectionLabel>
+        <SectionLabel>{dict.settings.accountActionsSection}</SectionLabel>
         <GhostButton
-          label="Çıkış Yap"
+          label={dict.settings.logout}
           icon="log-out-outline"
           color={Palette.text}
           full
@@ -378,7 +439,7 @@ export default function Settings() {
           }}
         />
         <GhostButton
-          label={deleting ? 'Hesap Siliniyor…' : 'Hesabı Sil'}
+          label={deleting ? dict.settings.deletingAccount : dict.settings.deleteAccount}
           icon="trash-outline"
           color={Palette.text}
           disabled={deleting}
@@ -390,10 +451,10 @@ export default function Settings() {
       <AppDialog
         visible={deleteDialogOpen}
         icon="trash-outline"
-        title="Hesabını silmek istiyor musun?"
-        message="Bu işlem geri alınamaz. Tüm görevlerin, soruların ve odak geçmişin kalıcı olarak silinir."
-        cancelLabel="Vazgeç"
-        confirmLabel="Hesabı Sil"
+        title={dict.settings.deleteConfirmTitle}
+        message={dict.settings.deleteConfirmMsg}
+        cancelLabel={dict.common.cancel}
+        confirmLabel={dict.settings.deleteAccount}
         onCancel={() => setDeleteDialogOpen(false)}
         onConfirm={deleteNow}
       />

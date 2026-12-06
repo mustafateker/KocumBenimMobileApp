@@ -19,14 +19,14 @@ const DAYS_AHEAD = 7;
 const MORNING = { hour: 8, minute: 30 };
 const NUDGE = { hour: 19, minute: 0 };
 
-/** Akşam hatırlatmasının motive eden metinleri; güne göre sırayla değişir. */
+/** Akşam hatırlatmasının samimi davet metinleri; güne göre sırayla değişir. */
 const NUDGE_BODIES = [
   (count: number) =>
-    `Planladığın ${count} çalışma seni bekliyor. 25 dakikalık küçük bir başlangıç bile günü kurtarır.`,
+    `Bugün için ${count} çalışman hazır. Sadece 25 dakikalık küçük bir başlangıç bile gününü güzelleştirir, başlayalım mı?`,
   (count: number) =>
-    `Bugün için ${count} çalışma planlamıştın. Şimdi başlarsan hedefine bir adım daha yaklaşırsın.`,
+    `Planındaki ${count} çalışmadan ilkine birlikte başlayalım mı? En zor kısım masaya oturmak, gerisi geliyor.`,
   (count: number) =>
-    `Planın hazır, sadece ilk oturumu başlatman gerekiyor. ${count} çalışmadan birini seç ve odaklan.`,
+    `Bugünkü ${count} çalışman seni bekliyor. Hazır olduğunda birini seçip kısa bir odak molası açalım.`,
 ];
 
 let queue: Promise<void> = Promise.resolve();
@@ -60,8 +60,8 @@ export function buildPlanReminders(items: StudyPlanItem[], now: Date = new Date(
       reminders.push({
         id: `${ID_PREFIX}morning_${dateKey}`,
         date: morning,
-        title: 'Bugünün çalışma planına göz at',
-        body: `Bugün ${pending.length} çalışma planladın: ${listTitles(pending)}. Hazır olduğunda ilk oturumu başlat.`,
+        title: 'Bugünkü planın hazır',
+        body: `Bugün birlikte ${pending.length} çalışma yapıyoruz: ${listTitles(pending)}. Hazır olduğunda ilkine başlayalım.`,
       });
     }
 
@@ -73,7 +73,7 @@ export function buildPlanReminders(items: StudyPlanItem[], now: Date = new Date(
       reminders.push({
         id: `${ID_PREFIX}nudge_${dateKey}`,
         date: nudge,
-        title: 'Bugünkü çalışma planını aksatma',
+        title: 'Bugün birlikte kısa bir başlangıç yapalım mı?',
         body,
       });
     }

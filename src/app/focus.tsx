@@ -37,6 +37,7 @@ import {
 } from '@/features/focus/plan';
 import { useFocusPlan, type FocusPlanFinishReason, type PlanSessionInfo } from '@/features/focus/use-focus-plan';
 import { syncStudyPlanReminders } from '@/features/study-plan/plan-reminders';
+import { coachBrandName, fmt, useI18n } from '@/i18n';
 import { getPaywallVariant, trackEvent, trackPaywallExposure } from '@/lib/analytics';
 import { completeTask, logFocusSession } from '@/lib/api';
 import { ApiError } from '@/lib/api-client';
@@ -131,6 +132,7 @@ function useExitWithAd() {
 
 function SingleFocus({ seconds, taskId }: { seconds?: string; taskId?: string }) {
   useStudent();
+  const { dict: singleDict } = useI18n();
   const { refresh } = useSession();
   const { isPro } = useSubscription();
   const { showError } = useErrorDialog();
@@ -173,12 +175,12 @@ function SingleFocus({ seconds, taskId }: { seconds?: string; taskId?: string })
         // Sunucu cok kisa oturumu reddettiyse (SESSION_TOO_SHORT) beklenen bir durum;
         // diger hatalarda (ag, sunucu) XP uydurmaktansa "kaydedilmedi" ekranini goster.
         if (!(err instanceof ApiError && err.code === 'SESSION_TOO_SHORT')) {
-          showError(err, { title: 'Oturum kaydedilemedi', code: 'FOCUS_SESSION_SAVE' });
+          showError(err, { title: singleDict.errors.saveFailedTitle, code: 'FOCUS_SESSION_SAVE' });
         }
         setDiscarded(true);
       }
     },
-    [taskId, refresh, showError]
+    [taskId, refresh, showError, singleDict.errors.saveFailedTitle]
   );
 
   const timer = useFocusTimer({ onComplete: handleComplete });
@@ -229,7 +231,7 @@ function SingleFocus({ seconds, taskId }: { seconds?: string; taskId?: string })
         <View style={styles.pill}>
           <Ionicons name={paused ? 'cafe-outline' : 'timer-outline'} size={14} color={Palette.text} />
           <Txt variant="tiny" color={Palette.text}>
-            {paused ? 'Mola' : 'Pomodoro'}
+            {paused ? singleDict.focusUi.breakLabel : singleDict.focusUi.focusLabel}
           </Txt>
         </View>
 
@@ -249,13 +251,13 @@ function SingleFocus({ seconds, taskId }: { seconds?: string; taskId?: string })
         {paused ? (
           <View style={styles.pausedNotice}>
             <Txt variant="bodyStrong" color={Palette.bg} center>
-              Odak süreniz duraklatıldı
+              {singleDict.focusUi.pausedNotice}
             </Txt>
             <SmartBreakCoach />
           </View>
         ) : (
           <Txt variant="small" color={Palette.bg} center>
-            Odak modundasın. Bildirimler devre dışı.
+            {singleDict.focusUi.inFocusNotice}
           </Txt>
         )}
 
@@ -264,7 +266,7 @@ function SingleFocus({ seconds, taskId }: { seconds?: string; taskId?: string })
             <View style={styles.endButton}>
               <Ionicons name="stop" size={20} color={Palette.text} />
               <Txt variant="tiny" color={Palette.text}>
-                Bitir
+                {singleDict.checkin.finishBtn}
               </Txt>
             </View>
           </PressScale>
@@ -282,14 +284,10 @@ function SingleFocus({ seconds, taskId }: { seconds?: string; taskId?: string })
       <AppDialog
         visible={endDialogOpen}
         icon={timer.elapsedSec >= 30 ? 'checkmark-circle-outline' : 'stop-circle-outline'}
-        title={timer.elapsedSec >= 30 ? 'Odak oturumunu kaydet ve bitir' : 'Odak süreni bitirmek istiyor musun?'}
-        message={
-          timer.elapsedSec >= 30
-            ? `Şu ana kadar ${Math.floor(timer.elapsedSec / 60) > 0 ? `${Math.floor(timer.elapsedSec / 60)} dakika ` : ''}${timer.elapsedSec % 60} saniye odaklandın. Oturumu kaydedip XP kazanmak istiyor musun?`
-            : '30 saniyeden kısa odak seansları kaydedilmez ve XP kazandırmaz. Çıkmak istiyor musun?'
-        }
-        cancelLabel="Devam Et"
-        confirmLabel={timer.elapsedSec >= 30 ? 'Kaydet ve Bitir' : 'Odağı Bitir'}
+        title={timer.elapsedSec >= 30 ? singleDict.errors.saveAndEndTitle : singleDict.errors.endFocusTitle}
+        message={timer.elapsedSec >= 30 ? singleDict.errors.saveAndEndMsg : singleDict.errors.endFocusShortMsg}
+        cancelLabel={singleDict.checkin.continueBtn}
+        confirmLabel={timer.elapsedSec >= 30 ? singleDict.errors.saveAndEndConfirm : singleDict.errors.endFocusConfirm}
         onCancel={() => setEndDialogOpen(false)}
         onConfirm={() => {
           setEndDialogOpen(false);
@@ -345,6 +343,7 @@ function PlanFocus({
   roomId?: number;
 }) {
   const student = useStudent();
+  const { dict } = useI18n();
   const studentId = student.id;
   const { refresh } = useSession();
   const { isPro } = useSubscription();
@@ -450,9 +449,7 @@ function PlanFocus({
         } catch (err) {
           // Plan durmaz; bu oturum kaydedilemedi diye haber verilir, siradaki oturum isler.
           if (!(err instanceof ApiError && err.code === 'SESSION_TOO_SHORT')) {
-            const label = phases.find((p) => p.kind === 'work' && p.session === info.session);
-            const name = label?.title ?? `${info.session}. oturum`;
-            showError(err, { title: `${name} kaydedilemedi`, code: 'FOCUS_SESSION_SAVE' });
+            showError(err, { title: dict.errors.saveFailedTitle, code: 'FOCUS_SESSION_SAVE' });
           }
         }
         // Planin ilerlemesi cihazda tutulur: sunucu kaydindan bagimsiz, calisilan sure.
@@ -462,7 +459,7 @@ function PlanFocus({
         }
       });
     },
-    [enqueue, parsedTaskId, patchPlanItem, phases, plan.sessions, planItemId, roomId, showError]
+    [dict.errors.saveFailedTitle, enqueue, parsedTaskId, patchPlanItem, plan.sessions, planItemId, roomId, showError]
   );
 
   const handlePhaseChange = useCallback((from: FocusPhase, to: FocusPhase | null) => {
@@ -629,52 +626,53 @@ function PlanFocus({
   const clock = clockFormat(timer.remainingSec);
   const timerFont = Math.round(ringSize * (clock.length > 5 ? 0.19 : 0.25));
 
-  // Tek oturumlu planda "1. Oturum" yerine "Odak"; adli oturumda adi (TYT, Sozel Bolum).
-  const workName = !multi && !phase.title ? 'Odak' : phaseTitle(phase);
-  const pillLabel = `${isBreak ? 'Mola' : workName} · ${formatPhaseDuration(phase.sec)}`;
-  const ringCaption = isBreak ? 'MOLA' : multi ? `${phase.session}/${plan.sessions} OTURUM` : 'ODAK';
+  const workName = !multi && !phase.title ? dict.focusUi.focusLabel : phaseTitle(phase);
+  const pillLabel = `${isBreak ? dict.focusUi.breakLabel : workName} · ${formatPhaseDuration(phase.sec)}`;
+  const ringCaption = isBreak
+    ? dict.focusUi.breakUpper
+    : multi
+      ? fmt(dict.focusUi.sessionOfUpper, { cur: phase.session, total: plan.sessions })
+      : dict.focusUi.focusUpper;
 
+  const nextSessionName = next
+    ? phaseTitle(next)
+    : phaseTitle({ kind: 'work', session: phase.session + 1, sec: plan.workSec });
   const statusLine = finished
-    ? 'Kaydediliyor…'
+    ? dict.checkin.savingLabel
     : paused
-      ? 'Duraklatıldı. Hazır olduğunda devam et.'
+      ? dict.focusUi.pausedResumeHint
       : isBreak
-        ? `Mola zamanı: kalk, esne, su iç. Sıradaki: ${next ? phaseTitle(next) : `${phase.session + 1}. Oturum`}.`
+        ? fmt(dict.focusUi.breakTimeHint, { next: nextSessionName })
         : next
-          ? `Odak modundasın. Sıradaki: ${formatPhaseDuration(next.sec)} mola.`
+          ? fmt(dict.focusUi.nextBreakHint, { dur: formatPhaseDuration(next.sec) })
           : multi
-            ? 'Son oturum! Bitince planın tamamlanıyor.'
-            : 'Odak modundasın. Süre bitince planın tamamlanıyor.';
+            ? dict.focusUi.lastSessionHint
+            : dict.focusUi.singleSessionHint;
 
   // Kapali oturum akisi sayfasi ekranin altini kaplar; kontroller onun ustunde kalir.
   const bottomSpace = multi ? pipelineSheetCollapsedHeight(insets.bottom) + Space.md : insets.bottom + Space.md;
 
   const workElapsed = isBreak ? 0 : timer.elapsedSec;
   const willSave = !isBreak && workElapsed >= 30;
-  const moreSessionsLeft = phases.slice(timer.index + 1).some((p) => p.kind === 'work');
   const endDialog: { icon: IconName; title: string; message: string; confirm: string } = willSave
     ? {
         icon: 'checkmark-circle-outline',
-        title: 'Kaydet ve planı bitir',
-        message: `Bu oturumda ${Math.floor(workElapsed / 60) > 0 ? `${Math.floor(workElapsed / 60)} dakika ` : ''}${
-          workElapsed % 60
-        } saniye odaklandın. Bu süre kaydedilir${moreSessionsLeft ? ', kalan oturumlar iptal edilir' : ''}.`,
-        confirm: 'Kaydet ve Bitir',
+        title: dict.errors.saveAndEndTitle,
+        message: dict.errors.saveAndEndMsg,
+        confirm: dict.errors.saveAndEndConfirm,
       }
     : doneSessions > 0
       ? {
           icon: 'stop-circle-outline',
-          title: 'Planı bitirmek istiyor musun?',
-          message: isBreak
-            ? `Tamamladığın ${doneSessions} oturum kayıtlı kalır, kalan oturumlar iptal edilir.`
-            : `Tamamladığın ${doneSessions} oturum kayıtlı kalır. Bu oturum 30 saniyeden kısa olduğu için sayılmaz, kalan oturumlar iptal edilir.`,
-          confirm: 'Planı Bitir',
+          title: dict.errors.endPlanTitle,
+          message: dict.errors.endFocusShortMsg,
+          confirm: dict.errors.endPlanConfirm,
         }
       : {
           icon: 'stop-circle-outline',
-          title: 'Odak süreni bitirmek istiyor musun?',
-          message: '30 saniyeden kısa odak seansları kaydedilmez ve XP kazandırmaz. Çıkmak istiyor musun?',
-          confirm: 'Odağı Bitir',
+          title: dict.errors.endFocusTitle,
+          message: dict.errors.endFocusShortMsg,
+          confirm: dict.errors.endFocusConfirm,
         };
   // Beraber Odak: yarida birakmak arkadasin bonusunu da goturur; bitirmeden once soylenir.
   const roomState = duo.room;
@@ -686,7 +684,7 @@ function PlanFocus({
     !roomState.partner?.left &&
     duoBonusXp(roomState.plan.totalWorkSec) > 0;
   const endMessage = duoBonusAtRisk
-    ? `${endDialog.message} Planı yarıda bırakırsan ikiniz de beraber bonusunu kaçırırsınız.`
+    ? `${endDialog.message} ${dict.focusUi.duoBonusAtRisk}`
     : endDialog.message;
 
   const titleEl = title ? (
@@ -730,7 +728,7 @@ function PlanFocus({
         <View style={styles.endButton}>
           <Ionicons name="stop" size={20} color={Palette.text} />
           <Txt variant="tiny" color={Palette.text}>
-            Bitir
+            {dict.checkin.finishBtn}
           </Txt>
         </View>
       </PressScale>
@@ -746,7 +744,7 @@ function PlanFocus({
           <View style={styles.endButton}>
             <Ionicons name="play-skip-forward" size={18} color={Palette.text} />
             <Txt variant="tiny" color={Palette.text}>
-              Geç
+              {dict.checkin.skipBreakBtn}
             </Txt>
           </View>
         </PressScale>
@@ -770,7 +768,7 @@ function PlanFocus({
             {ringEl}
             {finished ? (
               <Txt variant="small" color={Palette.bg} center>
-                Kaydediliyor…
+                {dict.checkin.savingLabel}
               </Txt>
             ) : null}
           </View>
@@ -798,7 +796,7 @@ function PlanFocus({
         icon={endDialog.icon}
         title={endDialog.title}
         message={endMessage}
-        cancelLabel="Devam Et"
+        cancelLabel={dict.checkin.continueBtn}
         confirmLabel={endDialog.confirm}
         onCancel={() => setEndDialogOpen(false)}
         onConfirm={() => {
@@ -835,34 +833,22 @@ function PulseGlow({ color, size = 280 }: { color: string; size?: number }) {
   );
 }
 
-const BREAK_TIPS = [
-  {
-    title: '20-20-20 Göz Egzersizi',
-    desc: '20 saniye boyunca ekrandan uzaklaş, en az 6 metre (20 feet) uzaktaki bir noktaya bak. Göz kasların gevşesin.',
-    icon: 'eye-outline' as const,
-  },
-  {
-    title: '4-4-4 Derin Nefes',
-    desc: '4 saniye nefes al, 4 saniye tut, 4 saniyede yavaşça ver. Zihnini sıradaki odak oturumuna hazırla.',
-    icon: 'leaf-outline' as const,
-  },
-  {
-    title: 'Hafif Esneme & Su',
-    desc: 'Oturduğun yerden kalk, omuzlarını geriye doğru çevir ve bir bardak taze su iç.',
-    icon: 'water-outline' as const,
-  },
-];
-
 function SmartBreakCoach() {
+  const { dict } = useI18n();
   const [tipIdx, setTipIdx] = useState(0);
-  const cur = BREAK_TIPS[tipIdx];
+  const tips = [
+    { title: dict.focusUi.tip1Title, desc: dict.focusUi.tip1Desc, icon: 'eye-outline' as const },
+    { title: dict.focusUi.tip2Title, desc: dict.focusUi.tip2Desc, icon: 'leaf-outline' as const },
+    { title: dict.focusUi.tip3Title, desc: dict.focusUi.tip3Desc, icon: 'water-outline' as const },
+  ];
+  const cur = tips[tipIdx];
 
   return (
     <View style={styles.breakCoachWrap}>
       <View style={styles.breakCoachHeader}>
         <Ionicons name="sparkles" size={13} color={DetailAccent} />
         <Txt variant="tiny" color={DetailAccent} style={styles.breakCoachTitle}>
-          {"KOÇUM'UN AKILLI MOLA REHBERİ"}
+          {dict.focusUi.breakGuideTitle}
         </Txt>
       </View>
       <View style={styles.breakCoachCard}>
@@ -879,7 +865,7 @@ function SmartBreakCoach() {
         </View>
       </View>
       <View style={styles.breakDotsRow}>
-        {BREAK_TIPS.map((_, i) => (
+        {tips.map((_, i) => (
           <Pressable key={i} onPress={() => setTipIdx(i)} hitSlop={6}>
             <View style={[styles.breakDot, i === tipIdx && styles.breakDotActive]} />
           </Pressable>
@@ -914,6 +900,11 @@ function SuccessScreen({
   planTitle?: string;
   onDone: () => void;
 }) {
+  const student = useStudent();
+  const { dict } = useI18n();
+  const [checkin, setCheckin] = useState<'smooth' | 'hard' | 'distracted' | null>(null);
+  const firstName = (student.nickname || (student.name || '').split(' ')[0] || '').trim();
+
   return (
     <View style={[styles.root, styles.resultRoot]}>
       <StatusBar hidden />
@@ -923,12 +914,14 @@ function SuccessScreen({
           <Ionicons name="checkmark" size={44} color={Palette.green} />
         </View>
         <Txt variant="hero" center>
-          Harika!
+          {firstName
+            ? dict.checkin.celebrate.replace('{name}', firstName).replace('{min}', String(minutes))
+            : dict.checkin.great}
         </Txt>
         <Txt variant="body" color={Palette.textDim} center>
           {sessions && sessions > 1
-            ? `${sessions} oturum tamamlandı. Toplam ${minutes} dakika.`
-            : `Odak süren tamamlandı. ${minutes} dakika.`}
+            ? dict.checkin.sessionsCompleted.replace('{count}', String(sessions)).replace('{min}', String(minutes))
+            : dict.checkin.sessionCompleted.replace('{min}', String(minutes))}
         </Txt>
 
         <View style={styles.xpChip}>
@@ -937,11 +930,55 @@ function SuccessScreen({
           </Txt>
         </View>
 
+        <View style={{ width: '100%', alignItems: 'center', gap: 8, marginTop: 8 }}>
+          <Txt variant="tiny" color={Palette.textDim}>
+            {dict.checkin.question}
+          </Txt>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>
+            {(
+              [
+                { key: 'smooth', label: dict.checkin.smooth },
+                { key: 'hard', label: dict.checkin.hard },
+                { key: 'distracted', label: dict.checkin.distracted },
+              ] as const
+            ).map((opt) => {
+              const selected = checkin === opt.key;
+              return (
+                <PressScale
+                  key={opt.key}
+                  onPress={() => {
+                    setCheckin(opt.key);
+                    trackEvent('focus_session_checkin', { feedback: opt.key, minutes });
+                  }}
+                  scaleTo={0.95}
+                >
+                  <View
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 7,
+                      borderRadius: 18,
+                      borderWidth: 1,
+                      borderColor: selected ? Accent : Palette.border,
+                      backgroundColor: selected ? Accent + '20' : Palette.surface,
+                    }}
+                  >
+                    <Txt variant="tiny" color={selected ? Accent : Palette.text}>
+                      {opt.label}
+                    </Txt>
+                  </View>
+                </PressScale>
+              );
+            })}
+          </View>
+        </View>
+
         {planCompleted ? (
           <View style={styles.completedTaskBadge}>
             <Ionicons name="calendar-number" size={18} color={Palette.green} />
             <Txt variant="smallStrong" color={Palette.green} style={styles.badgeText} numberOfLines={2}>
-              {`${planTitle ? `${planTitle}: ` : ''}Çalışma planın tamamlandı${planXp > 0 ? ` · +${planXp} XP plan bonusu` : ''}`}
+              {`${planTitle ? `${planTitle}: ` : ''}${dict.focusUi.planCompletedBadge}${
+                planXp > 0 ? fmt(dict.focusUi.planBonusSuffix, { xp: planXp }) : ''
+              }`}
             </Txt>
           </View>
         ) : null}
@@ -950,14 +987,14 @@ function SuccessScreen({
           <View style={styles.completedTaskBadge}>
             <Ionicons name="checkmark-done-circle" size={18} color={Palette.green} />
             <Txt variant="smallStrong" color={Palette.green}>
-              Pomodoro görevin otomatik tamamlandı!
+              {dict.focusUi.taskAutoCompleted}
             </Txt>
           </View>
         ) : null}
 
         {proMoment ? <FirstFocusProCard /> : <SmartBreakCoach />}
 
-        <SolidButton label="Devam Et" color={Accent} onPress={onDone} style={{ marginTop: Space.sm }} />
+        <SolidButton label={dict.checkin.doneBtn} color={Accent} onPress={onDone} style={{ marginTop: Space.sm }} />
       </View>
     </View>
   );
@@ -965,6 +1002,7 @@ function SuccessScreen({
 
 /** Ilk odak bitince: baglama ozel, kapatilabilir Pro onerisi (paywall'u ogrenci acar). */
 function FirstFocusProCard() {
+  const { dict, locale } = useI18n();
   const { presentPaywall } = useSubscription();
   const [hidden, setHidden] = useState(false);
 
@@ -988,27 +1026,27 @@ function FirstFocusProCard() {
           <Ionicons name="sparkles" size={16} color={ProMomentIconColor} />
         </View>
         <Txt size={12} weight="bold" color={Palette.textDim} letterSpacing={0.6}>
-          KOÇUM PRO
+          {`${coachBrandName(locale).toLocaleUpperCase()} PRO`}
         </Txt>
       </View>
       <Txt size={16} lineHeight={22} weight="bold">
-        İlk odağın tamam!
+        {dict.focusUi.firstFocusDone}
       </Txt>
       <Txt size={13} lineHeight={18} weight="medium" color={Palette.textDim}>
-        Pro ile her sabah sana özel analiz ve plan.
+        {dict.focusUi.firstFocusProSub}
       </Txt>
       <View style={styles.proMomentActions}>
         <PressScale onPress={() => act('open')} style={styles.proMomentAction} scaleTo={0.97}>
           <View style={[styles.proMomentBtn, styles.proMomentBtnPrimary]}>
             <Txt size={14} weight="bold" color={OnColor}>
-              Analizi aç
+              {dict.focusUi.unlockInsights}
             </Txt>
           </View>
         </PressScale>
         <PressScale onPress={() => act('dismiss')} style={styles.proMomentAction} scaleTo={0.97}>
           <View style={[styles.proMomentBtn, styles.proMomentBtnGhost]}>
             <Txt size={14} weight="semibold">
-              Şimdi değil
+              {dict.onboarding.notNowBtn}
             </Txt>
           </View>
         </PressScale>
@@ -1018,6 +1056,7 @@ function FirstFocusProCard() {
 }
 
 function DiscardedScreen({ onDone }: { onDone: () => void }) {
+  const { dict } = useI18n();
   return (
     <View style={[styles.root, styles.resultRoot]}>
       <StatusBar hidden />
@@ -1028,13 +1067,13 @@ function DiscardedScreen({ onDone }: { onDone: () => void }) {
           <Ionicons name="alarm" size={40} color={Palette.pink} />
         </View>
         <Txt variant="title" center>
-          Odak süren bitirildi.
+          {dict.focusUi.discardedTitle}
         </Txt>
         <Txt variant="body" color={Palette.textDim} center>
-          Süre kaydedilmedi.
+          {dict.focusUi.discardedSub}
         </Txt>
 
-        <SolidButton label="Tamam" color={Palette.pink} onPress={onDone} style={styles.gapTop} />
+        <SolidButton label={dict.errors.ok} color={Palette.pink} onPress={onDone} style={styles.gapTop} />
       </View>
     </View>
   );

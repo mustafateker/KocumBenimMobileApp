@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 
+import { useI18n } from '@/i18n';
 import { Border, DetailAccent, Elevation, Palette, Radius, Space } from '@/theme/tokens';
 
 import { GhostButton, NeonButton } from './button';
@@ -26,11 +27,13 @@ export function AppDialog({
   title,
   message,
   icon = 'information-circle-outline',
-  confirmLabel = 'Tamam',
+  confirmLabel,
   cancelLabel,
   onConfirm,
   onCancel,
 }: AppDialogProps) {
+  const { dict } = useI18n();
+  const resolvedConfirm = confirmLabel ?? dict.errors.ok;
   const dismiss = onCancel ?? onConfirm;
 
   return (
@@ -64,7 +67,7 @@ export function AppDialog({
             {cancelLabel && onCancel ? (
               <GhostButton label={cancelLabel} onPress={onCancel} style={styles.action} full />
             ) : null}
-            <NeonButton label={confirmLabel} onPress={onConfirm} style={styles.action} full />
+            <NeonButton label={resolvedConfirm} onPress={onConfirm} style={styles.action} full />
           </View>
         </Pressable>
       </Pressable>
