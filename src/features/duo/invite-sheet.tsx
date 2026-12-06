@@ -57,12 +57,13 @@ const SHEET_CLOSE_MS = 350;
 export function useDuoInvite() {
   const router = useRouter();
   const { user } = useSession();
-  const { isPro, presentPaywall } = useSubscription();
+  const { isPro, presentPaywall, verifyIsPro } = useSubscription();
   const [request, setRequest] = useState<(DuoInviteRequest & { key: number }) | null>(null);
 
   const open = useCallback(
     async (next: DuoInviteRequest) => {
-      const allowed = await canHostDuoRoom(isPro, user?.id);
+      const effectivePro = isPro || (await verifyIsPro());
+      const allowed = await canHostDuoRoom(effectivePro, user?.id);
       if (!allowed) {
         const upgraded = await presentPaywall('duo_host');
         if (!upgraded) return;
@@ -70,7 +71,7 @@ export function useDuoInvite() {
       setRequest({ ...next, key: Date.now() });
       trackEvent('duo_invite_opened', { source: next.source });
     },
-    [isPro, presentPaywall, user?.id]
+    [isPro, presentPaywall, user?.id, verifyIsPro]
   );
 
   const goFocus = useCallback(

@@ -73,7 +73,7 @@ export function StatsContent({ student, asTab = false }: { student: Student; asT
   const noExam = isNoExamStudent(student.grade);
   const isLgs = getExamTrack(student.grade) === 'lgs';
   const { showError } = useErrorDialog();
-  const { isPro, presentPaywall } = useSubscription();
+  const { isPro, loading: subLoading, presentPaywall, verifyIsPro } = useSubscription();
   const router = useRouter();
 
   const visibleTabs = useMemo(() => {
@@ -89,7 +89,7 @@ export function StatsContent({ student, asTab = false }: { student: Student; asT
   const [summary, setSummary] = useState<StudentSummary | null>(null);
   const [completed, setCompleted] = useState<Task[]>([]);
   const [accessState, setAccessState] = useState<'checking' | 'granted' | 'locked'>('checking');
-  const effectiveAccess = isPro ? 'granted' : accessState;
+  const effectiveAccess = isPro ? 'granted' : subLoading ? 'checking' : accessState;
 
   const paywallOpeningRef = useRef(false);
   const handleBack = useCallback(() => {
@@ -141,15 +141,23 @@ export function StatsContent({ student, asTab = false }: { student: Student; asT
   // useFocusEffect ekran acikken tekrar calisip haftalik hakki ikinci kez tuketmesin.
   const loadReportDataRef = useRef(loadReportData);
   const triggerHardPaywallRef = useRef(triggerHardPaywall);
+  const verifyIsProRef = useRef(verifyIsPro);
   useEffect(() => {
     loadReportDataRef.current = loadReportData;
     triggerHardPaywallRef.current = triggerHardPaywall;
+    verifyIsProRef.current = verifyIsPro;
   });
 
   useFocusEffect(
     useCallback(() => {
       let active = true;
       let paywallTimer: ReturnType<typeof setTimeout> | null = null;
+
+      if (subLoading) {
+        return () => {
+          active = false;
+        };
+      }
 
       if (isPro) {
         loadReportDataRef.current();
@@ -158,7 +166,15 @@ export function StatsContent({ student, asTab = false }: { student: Student; asT
         };
       }
 
-      void consumeWeeklyStatsAccess(false, student.id).then(({ allowed }) => {
+      void (async () => {
+        const freshPro = await verifyIsProRef.current();
+        if (!active) return;
+        if (freshPro) {
+          setAccessState('granted');
+          loadReportDataRef.current();
+          return;
+        }
+        const { allowed } = await consumeWeeklyStatsAccess(false, student.id);
         if (!active) return;
         if (allowed) {
           setAccessState('granted');
@@ -171,13 +187,13 @@ export function StatsContent({ student, asTab = false }: { student: Student; asT
             void triggerHardPaywallRef.current();
           }, 350);
         }
-      });
+      })();
 
       return () => {
         active = false;
         if (paywallTimer) clearTimeout(paywallTimer);
       };
-    }, [isPro, student.id])
+    }, [isPro, subLoading, student.id])
   );
 
   // Genel hesaplamalar

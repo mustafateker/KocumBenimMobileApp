@@ -88,7 +88,7 @@ export default function Profile() {
   const { dict } = useI18n();
   const { refresh } = useSession();
   const { showError } = useErrorDialog();
-  const { isPro, presentPaywall } = useSubscription();
+  const { isPro, loading: subLoading, presentPaywall } = useSubscription();
 
   const { journey } = useLocalSearchParams<{ journey?: string }>();
   const [summary, setSummary] = useState<StudentSummary | null>(null);
@@ -395,7 +395,7 @@ export default function Profile() {
       ) : null}
 
       {/* Koçum Pro Tanıtım Kartı */}
-      {!isPro ? (
+      {!isPro && !subLoading ? (
         <PressScale onPress={() => void presentPaywall('profile_banner')} scaleTo={0.98}>
           <Card accent={Accent} style={styles.proBannerCard}>
             <View style={styles.proBannerRow}>

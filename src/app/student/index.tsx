@@ -74,7 +74,7 @@ export default function Home() {
   const { dict } = useI18n();
   const { refresh } = useSession();
   const { showError } = useErrorDialog();
-  const { isPro, presentPaywall } = useSubscription();
+  const { isPro, loading: subLoading, presentPaywall } = useSubscription();
   const { curriculumReminderNeeded, refresh: refreshNotifications } = useNotificationCenter();
 
   const [duration, setDuration] = useState(DURATIONS[0].seconds);
@@ -577,7 +577,7 @@ export default function Home() {
           </PressScale>
         </View>
 
-        {hideProTeaser ? null : !isPro ? (
+        {hideProTeaser || subLoading ? null : !isPro ? (
           <PressScale onPress={() => void presentPaywall('home_analysis')} scaleTo={0.98}>
             <Card accent={DetailAccent} style={styles.proLockedCard}>
               <View style={styles.proLockedTop}>

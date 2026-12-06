@@ -49,7 +49,7 @@ export default function Settings() {
     [setLocale, user?.role, setUser]
   );
   const { showMessage, showError } = useErrorDialog();
-  const { isPro, presentPaywall, restorePurchases } = useSubscription();
+  const { isPro, presentPaywall, restorePurchases, verifyIsPro } = useSubscription();
 
   const isLgs = getExamTrack(student.grade) === 'lgs';
   const { enabled: examCountdownEnabled, setEnabled: setExamCountdownEnabled } = useShowExamCountdown();
@@ -59,8 +59,9 @@ export default function Settings() {
   const [deleting, setDeleting] = useState(false);
   const [restoring, setRestoring] = useState(false);
 
-  const handleManageOrUpgradeSubscription = useCallback(() => {
-    if (isPro) {
+  const handleManageOrUpgradeSubscription = useCallback(async () => {
+    const activePro = isPro || (await verifyIsPro());
+    if (activePro) {
       const manageUrl =
         Platform.OS === 'ios'
           ? 'https://apps.apple.com/account/subscriptions'
@@ -69,7 +70,7 @@ export default function Settings() {
       return;
     }
     void presentPaywall('settings');
-  }, [isPro, presentPaywall]);
+  }, [isPro, verifyIsPro, presentPaywall]);
 
   const handleRestore = useCallback(async () => {
     if (restoring) return;

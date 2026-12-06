@@ -63,7 +63,7 @@ export default function Annotate() {
   const router = useRouter();
   const student = useStudent();
   const { refresh } = useSession();
-  const { isPro, presentPaywall, openProOffer } = useSubscription();
+  const { isPro, presentPaywall, openProOffer, verifyIsPro } = useSubscription();
   const insets = useSafeAreaInsets();
 
   const { uri = '' } = useLocalSearchParams<{ uri?: string }>();
@@ -262,7 +262,8 @@ export default function Annotate() {
     if (saving || !uri) return;
     Keyboard.dismiss();
 
-    if (!isPro) {
+    const effectivePro = isPro || (await verifyIsPro());
+    if (!effectivePro) {
       const status = await getFreeAdQuestionStatus();
       setFreeAdRemaining(status.remaining);
 
@@ -288,7 +289,7 @@ export default function Annotate() {
     }
 
     await submitQuestion('pro');
-  }, [saving, uri, isPro, offerProForQuota, submitQuestion]);
+  }, [saving, uri, isPro, verifyIsPro, offerProForQuota, submitQuestion]);
 
   const handleWatchAdAndSend = useCallback(async () => {
     if (adLoading || saving) return;

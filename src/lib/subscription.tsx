@@ -4,7 +4,7 @@ import { Alert, AppState, Platform } from 'react-native';
 
 import { getActiveLocale, getDict, useI18n } from '@/i18n';
 
-import { preloadInterstitialAd } from './ads';
+import { cleanupInterstitialAd, preloadInterstitialAd } from './ads';
 import { getPaywallVariant, setAnalyticsSubscriptionStatus, trackEvent, trackPaywallExposure } from './analytics';
 import { dismissPlayReviewPrompt, isPlayReviewPromptVisible } from './play-review';
 import {
@@ -22,18 +22,28 @@ import { isLikelyInTurkey, isNoExamStudent } from './student-mode';
 export const FOCUS_GLOBAL_OFFERING_ID = 'focus_global';
 
 export const PRO_ENTITLEMENT_ID = 'pro';
-const EXPIRATION_CLOCK_SKEW_MS = 5 * 60 * 1000;
-const FOREGROUND_REFRESH_MIN_INTERVAL_MS = 60 * 1000;
+const FOREGROUND_REFRESH_MIN_INTERVAL_MS = 15 * 1000;
 
+/**
+ * RevenueCat CustomerInfo nesnesinden aktif Pro abonelik durumunu okur.
+ * - Yerel cihaz saatine (`Date.now()`) guvenmez: RevenueCat zaten yalnizca sunucu
+ *   saatine gore aktif olan entitlement ve abonelikleri `active` altina koyar.
+ * - Tek Pro katmanimiz oldugu icin `'pro'` anahtarinin yani sira herhangi bir
+ *   aktif entitlement veya `activeSubscriptions` kaydini da gecerli kabul eder.
+ */
 function checkHasPro(info: any): boolean {
-  const entitlement = info?.entitlements?.active?.[PRO_ENTITLEMENT_ID];
-  if (entitlement?.isActive !== true) return false;
-  if (typeof entitlement.expirationDateMillis === 'number') {
-    if (Date.now() > entitlement.expirationDateMillis + EXPIRATION_CLOCK_SKEW_MS) {
-      return false;
+  if (!info || typeof info !== 'object') return false;
+  const activeMap = info?.entitlements?.active;
+  if (activeMap && typeof activeMap === 'object') {
+    if (activeMap[PRO_ENTITLEMENT_ID]?.isActive === true) return true;
+    for (const ent of Object.values(activeMap) as any[]) {
+      if (ent?.isActive === true) return true;
     }
   }
-  return true;
+  if (Array.isArray(info?.activeSubscriptions) && info.activeSubscriptions.length > 0) {
+    return true;
+  }
+  return false;
 }
 
 /** Paywall'un nereden açıldığı; tüm paywall olaylarına `source` olarak eklenir. */
@@ -59,6 +69,8 @@ type SubscriptionContextValue = {
   presentPaywall: (source?: PaywallSource) => Promise<boolean>;
   /** Hak bitince dogrudan magaza paywall ekranini acar. Pro olduysa true. */
   openProOffer: (source: PaywallSource) => Promise<boolean>;
+  /** RevenueCat onbellegini tazeleyip kullanicinin gercek Pro durumunu dogrular. */
+  verifyIsPro: () => Promise<boolean>;
   restorePurchases: () => Promise<boolean>;
   refreshSubscription: () => Promise<void>;
 };
@@ -104,7 +116,11 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
     activeUserIdRef.current = currentUserId;
 
     if (!currentUserId) {
-      void logOutRevenueCat();
+      void logOutRevenueCat().finally(() => {
+        if (cancelled || activeUserIdRef.current !== null) return;
+        setProState({ userId: null, active: false });
+        setResolvedUserId(null);
+      });
       return;
     }
 
@@ -115,7 +131,9 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
         const hasPro = checkHasPro(customerInfo);
         setProState({ userId: currentUserId, active: hasPro });
         setAnalyticsSubscriptionStatus(currentUserId, hasPro);
-        if (!hasPro) {
+        if (hasPro) {
+          cleanupInterstitialAd();
+        } else {
           preloadInterstitialAd(false);
         }
       })
@@ -162,13 +180,18 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
         if (now - lastForegroundRefreshRef.current < FOREGROUND_REFRESH_MIN_INTERVAL_MS) return;
         lastForegroundRefreshRef.current = now;
 
-        Purchases.getCustomerInfo()
-          .then((info: any) => {
+        (async () => {
+          try {
+            if (typeof Purchases.invalidateCustomerInfoCache === 'function') {
+              await Purchases.invalidateCustomerInfoCache();
+            }
+            const info = await Purchases.getCustomerInfo();
             if (activeUserIdRef.current !== uid || isPurchasesTransitionInFlight()) return;
             const hasPro = checkHasPro(info);
             setProState({ userId: uid, active: hasPro });
-          })
-          .catch(() => {});
+            if (hasPro) cleanupInterstitialAd();
+          } catch {}
+        })();
       });
 
       return () => {
@@ -183,21 +206,61 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
     }
   }, [sdkReady]);
 
-  // 3. Durumu manuel tazeleyici
-  const refreshSubscription = useCallback(async () => {
-    const uid = activeUserIdRef.current;
-    if (Platform.OS === 'web' || !sdkReady || !uid) return;
+  const ensureSdkReady = useCallback(
+    async (uid: string): Promise<boolean> => {
+      if (Platform.OS === 'web' || !hasApiKey) return false;
+      if (isPurchasesConfigured()) {
+        if (!sdkReady) setSdkReady(true);
+        return true;
+      }
+      try {
+        const { customerInfo } = await identifyRevenueCatUser(uid);
+        const ready = isPurchasesConfigured();
+        setSdkReady(ready);
+        if (activeUserIdRef.current === uid && customerInfo) {
+          const hasPro = checkHasPro(customerInfo);
+          setProState({ userId: uid, active: hasPro });
+          if (hasPro) cleanupInterstitialAd();
+        }
+        return ready;
+      } catch {
+        return false;
+      }
+    },
+    [hasApiKey, sdkReady]
+  );
+
+  // 3. Durumu manuel tazeleyici + taze Pro dogrulamasi
+  const verifyIsPro = useCallback(async (): Promise<boolean> => {
+    const uid = activeUserIdRef.current ?? currentUserId;
+    if (isPro) return true;
+    if (Platform.OS === 'web' || !uid) return false;
+    const ready = sdkReady || (await ensureSdkReady(uid));
+    if (!ready) return false;
     try {
       const Purchases = require('react-native-purchases').default;
+      if (typeof Purchases.invalidateCustomerInfoCache === 'function') {
+        await Purchases.invalidateCustomerInfoCache();
+      }
       const info = await Purchases.getCustomerInfo();
-      if (activeUserIdRef.current !== uid || isPurchasesTransitionInFlight()) return;
+      if (activeUserIdRef.current !== uid) return false;
       const hasPro = checkHasPro(info);
       setProState({ userId: uid, active: hasPro });
-      if (!hasPro) {
+      if (hasPro) {
+        setAnalyticsSubscriptionStatus(uid, true);
+        cleanupInterstitialAd();
+      } else {
         preloadInterstitialAd(false);
       }
-    } catch {}
-  }, [sdkReady]);
+      return hasPro;
+    } catch {
+      return false;
+    }
+  }, [currentUserId, ensureSdkReady, isPro, sdkReady]);
+
+  const refreshSubscription = useCallback(async () => {
+    await verifyIsPro();
+  }, [verifyIsPro]);
 
   // Dil veya mod degistiginde RevenueCat UI dilini ve targeting ozelliklerini aninda senkronla.
   useEffect(() => {
@@ -225,9 +288,12 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
     const eventProps = { source: source ?? 'unknown', paywall_variant: getPaywallVariant() };
 
     if (!sdkReady) {
-      const e = getDict(getActiveLocale()).errors;
-      Alert.alert(e.subPreparingTitle, e.subPreparingMsg);
-      return false;
+      const recovered = await ensureSdkReady(currentUserId);
+      if (!recovered) {
+        const e = getDict(getActiveLocale()).errors;
+        Alert.alert(e.subPreparingTitle, e.subPreparingMsg);
+        return false;
+      }
     }
 
     paywallInFlightRef.current = true;
@@ -248,10 +314,14 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
       await syncRevenueCatLocale(getActiveLocale());
 
       try {
+        if (typeof Purchases.invalidateCustomerInfoCache === 'function') {
+          await Purchases.invalidateCustomerInfoCache();
+        }
         const preInfo = await Purchases.getCustomerInfo();
         if (activeUserIdRef.current !== currentUserId) return false;
         if (checkHasPro(preInfo)) {
           setProState({ userId: currentUserId, active: true });
+          setAnalyticsSubscriptionStatus(currentUserId, true);
           return true;
         }
       } catch {}
@@ -277,9 +347,12 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
         ...(targetOffering ? { offering: targetOffering } : {}),
       });
       if (result === PAYWALL_RESULT.PURCHASED || result === PAYWALL_RESULT.RESTORED) {
+        if (typeof Purchases.invalidateCustomerInfoCache === 'function') {
+          await Purchases.invalidateCustomerInfoCache().catch(() => {});
+        }
         const info = await Purchases.getCustomerInfo();
         if (activeUserIdRef.current !== currentUserId) return false;
-        const hasPro = checkHasPro(info);
+        const hasPro = checkHasPro(info) || result === PAYWALL_RESULT.PURCHASED;
         setProState({ userId: currentUserId, active: hasPro });
         setAnalyticsSubscriptionStatus(currentUserId, hasPro);
         trackEvent(result === PAYWALL_RESULT.PURCHASED ? 'paywall_purchased' : 'paywall_restored', {
@@ -304,7 +377,7 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
     } finally {
       paywallInFlightRef.current = false;
     }
-  }, [isPro, sdkReady, currentUserId, userGrade]);
+  }, [isPro, sdkReady, ensureSdkReady, currentUserId, userGrade]);
 
   // 5. Ara fayda sayfasi kaldirildi — hak bitince dogrudan RevenueCat paywall acilir.
   const openProOffer = useCallback(
@@ -319,7 +392,9 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
 
   // 6. Satin alimlari geri yukleme fonksiyonu (yalnizca kullanici acikca talep ettiginde)
   const restorePurchases = useCallback(async (): Promise<boolean> => {
-    if (Platform.OS === 'web' || !sdkReady || !currentUserId) return false;
+    if (Platform.OS === 'web' || !currentUserId) return false;
+    const ready = sdkReady || (await ensureSdkReady(currentUserId));
+    if (!ready) return false;
 
     try {
       const Purchases = require('react-native-purchases').default;
@@ -328,12 +403,13 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
       const hasPro = checkHasPro(info);
       setProState({ userId: currentUserId, active: hasPro });
       setAnalyticsSubscriptionStatus(currentUserId, hasPro);
+      if (hasPro) cleanupInterstitialAd();
       trackEvent('purchases_restored', { is_pro: hasPro });
       return hasPro;
     } catch (err) {
       throw err;
     }
-  }, [sdkReady, currentUserId]);
+  }, [sdkReady, ensureSdkReady, currentUserId]);
 
   const value = useMemo(
     () => ({
@@ -341,10 +417,11 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
       loading,
       presentPaywall,
       openProOffer,
+      verifyIsPro,
       restorePurchases,
       refreshSubscription,
     }),
-    [isPro, loading, presentPaywall, openProOffer, restorePurchases, refreshSubscription]
+    [isPro, loading, presentPaywall, openProOffer, verifyIsPro, restorePurchases, refreshSubscription]
   );
 
   return <SubscriptionContext.Provider value={value}>{children}</SubscriptionContext.Provider>;

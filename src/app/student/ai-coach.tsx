@@ -91,7 +91,7 @@ export default function AiCoachScreen() {
   const noExam = isNoExamStudent(student.grade);
   const insets = useSafeAreaInsets();
   const listRef = useRef<FlatList<AiChatMessage>>(null);
-  const { isPro, presentPaywall, openProOffer } = useSubscription();
+  const { isPro, presentPaywall, openProOffer, verifyIsPro } = useSubscription();
 
   /** Gunluk Koçum hakki bitti: dogrudan magaza paywall ekranini ac. */
   const offerProForAi = useCallback(async () => {
@@ -191,6 +191,9 @@ export default function AiCoachScreen() {
       const enteringPlanner = plannerState !== null || isStudyPlanRequest(trimmed);
       let effectivePro = isPro || overridePro;
       if (enteringPlanner && !effectivePro) {
+        effectivePro = await verifyIsPro();
+      }
+      if (enteringPlanner && !effectivePro) {
         Keyboard.dismiss();
         setPlannerState(null);
         setMessages((prev) => [
@@ -271,6 +274,13 @@ export default function AiCoachScreen() {
 
       const allowed = await canUseAi(effectivePro);
       if (!allowed) {
+        const freshPro = await verifyIsPro();
+        if (freshPro) {
+          setRemainingAi(Infinity);
+          effectivePro = true;
+        }
+      }
+      if (!effectivePro && !(await canUseAi(false))) {
         Keyboard.dismiss();
         const status = await getAiQuotaStatus(false);
         setRemainingAi(status.remaining);
@@ -438,6 +448,7 @@ export default function AiCoachScreen() {
       isPro,
       offerProForAi,
       presentPaywall,
+      verifyIsPro,
       dict,
       locale,
     ]
