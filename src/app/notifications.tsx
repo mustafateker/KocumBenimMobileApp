@@ -14,6 +14,7 @@ import { useNotificationCenter } from '@/lib/notification-center';
 import { hrefForNotification } from '@/lib/notification-route';
 import { useStudent } from '@/lib/session';
 import type { AppNotification, NotificationType } from '@/lib/types';
+import { isYksStudent } from '@/lib/yks-curriculum';
 import { Accent, DetailAccent, Palette, Space } from '@/theme/tokens';
 
 const TYPE_META: Record<NotificationType | string, { icon: React.ComponentProps<typeof Ionicons>['name']; color: string }> = {
@@ -37,11 +38,23 @@ const DEFAULT_META: { icon: React.ComponentProps<typeof Ionicons>['name']; color
 };
 
 export default function Notifications() {
-  useStudent();
+  const student = useStudent();
   const { showError } = useErrorDialog();
   const router = useRouter();
-  const { markOneRead, refresh } = useNotificationCenter();
+  const {
+    markOneRead,
+    refresh,
+    curriculumReminderNeeded,
+    curriculumReminderRead,
+    markCurriculumReminderRead,
+  } = useNotificationCenter();
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const isYks = isYksStudent(student.grade);
+
+  const openCurriculum = useCallback(() => {
+    markCurriculumReminderRead();
+    router.push(isYks ? { pathname: '/subjects', params: { tab: 'school' } } : '/subjects');
+  }, [isYks, markCurriculumReminderRead, router]);
 
   useFocusEffect(
     useCallback(() => {
@@ -88,7 +101,7 @@ export default function Notifications() {
         onBack={() => (router.canGoBack() ? router.back() : router.replace('/student'))}
       />
 
-      {notifications.length === 0 ? (
+      {notifications.length === 0 && !curriculumReminderNeeded ? (
         <EmptyState
           icon="notifications-outline"
           title="Henüz bildirim yok"
@@ -97,6 +110,32 @@ export default function Notifications() {
         />
       ) : (
         <View style={styles.list}>
+          {curriculumReminderNeeded ? (
+            <PressScale onPress={openCurriculum}>
+              <Card
+                style={styles.row}
+                accent={curriculumReminderRead ? undefined : TYPE_META.curriculum_reminder.color}
+              >
+                <IconBubble
+                  name={TYPE_META.curriculum_reminder.icon}
+                  color={TYPE_META.curriculum_reminder.color}
+                  size={40}
+                />
+                <View style={styles.flex}>
+                  <Txt variant="bodyStrong" numberOfLines={2}>
+                    Konu İlerlemeni Tamamla
+                  </Txt>
+                  <Txt variant="small" color={Palette.textDim}>
+                    Koçunun sana daha doğru ödev atayabilmesi için lütfen zorunlu derslerden en az 2. konuya kadar işaretle.
+                  </Txt>
+                  <Txt variant="tiny" color={Accent}>
+                    Konuları İşaretle →
+                  </Txt>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={Palette.textFaint} />
+              </Card>
+            </PressScale>
+          ) : null}
           {notifications.map((n) => {
             const meta = (n.type && TYPE_META[n.type]) || DEFAULT_META;
             const accentColor = n.read ? undefined : (meta.color ?? DetailAccent);

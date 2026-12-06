@@ -32,6 +32,7 @@ import type {
   PrivateLesson,
   ProfileEditInput,
   Question,
+  QuestionEta,
   Student,
   StudentStats,
   StudentSummary,
@@ -341,6 +342,10 @@ export function createQuestion(input: {
 
 export function getQuestions() {
   return api.get<Question[]>('/questions');
+}
+
+export function getQuestionEta() {
+  return api.get<QuestionEta>('/questions/eta');
 }
 
 export function resolveQuestion(id: number) {

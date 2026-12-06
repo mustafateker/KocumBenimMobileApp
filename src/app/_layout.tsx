@@ -121,6 +121,7 @@ export default function RootLayout() {
                     <Stack.Screen name="login" />
                     <Stack.Screen name="signup" />
                     <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
+                    <Stack.Screen name="first-step" options={{ gestureEnabled: false }} />
                     <Stack.Screen name="student" />
                     <Stack.Screen name="settings" options={{ animation: 'slide_from_right' }} />
                     <Stack.Screen name="help" options={{ animation: 'slide_from_right' }} />

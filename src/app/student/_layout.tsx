@@ -13,7 +13,7 @@ import { useSession } from '@/lib/session';
 
 const TABS: Record<string, TabMeta> = {
   index: { label: 'Anasayfa', icon: 'home' },
-  tasks: { label: 'Ödevlerim', icon: 'checkmark-done' },
+  'study-plan': { label: 'Planım', icon: 'calendar-number' },
   'ai-coach': {
     label: 'Koçum',
     icon: 'sparkles',
@@ -60,10 +60,11 @@ function StudentTabs() {
         tabBar={(props) => <TabBar {...(props as unknown as TabBarState)} tabs={TABS} />}
       >
         <Tabs.Screen name="index" />
-        <Tabs.Screen name="tasks" />
+        <Tabs.Screen name="study-plan" />
         <Tabs.Screen name="ai-coach" />
         <Tabs.Screen name="questions" />
         <Tabs.Screen name="profile" />
+        <Tabs.Screen name="tasks" />
       </Tabs>
       <PlayReviewPrompt />
     </HamburgerMenuProvider>

@@ -341,7 +341,7 @@ export default function MockExamsScreen() {
               </Txt>
 
               {!isPro ? (
-                <PressScale onPress={() => void presentPaywall()} scaleTo={0.98} style={styles.aiProBanner}>
+                <PressScale onPress={() => void presentPaywall('mock_exam')} scaleTo={0.98} style={styles.aiProBanner}>
                   <View style={styles.aiProBannerContent}>
                     <Sparkles size={13} color={DetailAccent} strokeWidth={2.4} />
                     <Txt variant="tiny" color={DetailAccent} style={{ flex: 1, fontWeight: '700' }}>

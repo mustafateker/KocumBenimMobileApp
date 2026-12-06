@@ -37,7 +37,7 @@ import {
 } from '@/features/focus/plan';
 import { useFocusPlan, type FocusPlanFinishReason, type PlanSessionInfo } from '@/features/focus/use-focus-plan';
 import { syncStudyPlanReminders } from '@/features/study-plan/plan-reminders';
-import { trackEvent } from '@/lib/analytics';
+import { getPaywallVariant, trackEvent, trackPaywallExposure } from '@/lib/analytics';
 import { completeTask, logFocusSession } from '@/lib/api';
 import { ApiError } from '@/lib/api-client';
 import { clockFormat } from '@/lib/date';
@@ -98,6 +98,18 @@ export default function Focus() {
   return <SingleFocus seconds={seconds} taskId={taskId} />;
 }
 
+/**
+ * Ilk deger bu oturumla mi geliyor? Ekran acildigindaki durum yakalanir (oturum
+ * kaydedilince `firstValueAt` dolar). A/B testinin test kolunda, Pro olmayan
+ * ogrenciye sonuc ekraninda bir kez Pro onerisi gosterilir.
+ */
+function useFirstFocusProMoment(): boolean {
+  const student = useStudent();
+  const { isPro } = useSubscription();
+  const [firstValue] = useState(() => student.firstValueAt === null);
+  return firstValue && !isPro && getPaywallVariant() === 'test';
+}
+
 /** Sonuc ekranindan cikis: uygunsa gecis reklami, sonra bir onceki ekran. */
 function useExitWithAd() {
   const router = useRouter();
@@ -122,6 +134,7 @@ function SingleFocus({ seconds, taskId }: { seconds?: string; taskId?: string })
   const { refresh } = useSession();
   const { isPro } = useSubscription();
   const { showError } = useErrorDialog();
+  const firstFocusPro = useFirstFocusProMoment();
 
   const plannedSec = Math.max(60, Number(seconds) || 25 * 60);
 
@@ -195,6 +208,7 @@ function SingleFocus({ seconds, taskId }: { seconds?: string; taskId?: string })
         minutes={result.minutes}
         xp={result.xp}
         taskCompleted={taskCompleted}
+        proMoment={firstFocusPro && result.minutes >= 1}
         onDone={handleExitWithAd}
       />
     );
@@ -336,6 +350,7 @@ function PlanFocus({
   const { isPro } = useSubscription();
   const { showError } = useErrorDialog();
   const handleExitWithAd = useExitWithAd();
+  const firstFocusPro = useFirstFocusProMoment();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
 
@@ -586,6 +601,7 @@ function PlanFocus({
         taskCompleted={summary.taskCompleted}
         planCompleted={summary.planCompleted}
         planTitle={title}
+        proMoment={firstFocusPro && summary.minutes >= 1}
         onDone={handleExitWithAd}
       />
     );
@@ -881,10 +897,13 @@ function SuccessScreen({
   taskCompleted,
   planCompleted,
   planTitle,
+  proMoment,
   onDone,
 }: {
   minutes: number;
   xp: number;
+  /** Ilk odak oturumu: mola onerileri yerine bir kez Pro onerisi. */
+  proMoment?: boolean;
   /** Calisma plani tamamlaninca verilen bonus XP (xp'ye dahil degil). */
   planXp?: number;
   /** Cok oturumlu planda kaydedilen oturum sayisi. */
@@ -936,9 +955,63 @@ function SuccessScreen({
           </View>
         ) : null}
 
-        <SmartBreakCoach />
+        {proMoment ? <FirstFocusProCard /> : <SmartBreakCoach />}
 
         <SolidButton label="Devam Et" color={Accent} onPress={onDone} style={{ marginTop: Space.sm }} />
+      </View>
+    </View>
+  );
+}
+
+/** Ilk odak bitince: baglama ozel, kapatilabilir Pro onerisi (paywall'u ogrenci acar). */
+function FirstFocusProCard() {
+  const { presentPaywall } = useSubscription();
+  const [hidden, setHidden] = useState(false);
+
+  useEffect(() => {
+    trackPaywallExposure('first_focus');
+    trackEvent('pro_moment_shown', { source: 'first_focus' });
+  }, []);
+
+  if (hidden) return null;
+
+  const act = (action: 'open' | 'dismiss') => {
+    trackEvent('pro_moment_action', { source: 'first_focus', action });
+    setHidden(true);
+    if (action === 'open') void presentPaywall('first_focus');
+  };
+
+  return (
+    <View style={styles.proMomentCard}>
+      <View style={styles.proMomentHead}>
+        <View style={styles.proMomentIcon}>
+          <Ionicons name="sparkles" size={16} color={ProMomentIconColor} />
+        </View>
+        <Txt size={12} weight="bold" color={Palette.textDim} letterSpacing={0.6}>
+          KOÇUM PRO
+        </Txt>
+      </View>
+      <Txt size={16} lineHeight={22} weight="bold">
+        İlk odağın tamam!
+      </Txt>
+      <Txt size={13} lineHeight={18} weight="medium" color={Palette.textDim}>
+        Pro ile her sabah sana özel analiz ve plan.
+      </Txt>
+      <View style={styles.proMomentActions}>
+        <PressScale onPress={() => act('open')} style={styles.proMomentAction} scaleTo={0.97}>
+          <View style={[styles.proMomentBtn, styles.proMomentBtnPrimary]}>
+            <Txt size={14} weight="bold" color={OnColor}>
+              Analizi aç
+            </Txt>
+          </View>
+        </PressScale>
+        <PressScale onPress={() => act('dismiss')} style={styles.proMomentAction} scaleTo={0.97}>
+          <View style={[styles.proMomentBtn, styles.proMomentBtnGhost]}>
+            <Txt size={14} weight="semibold">
+              Şimdi değil
+            </Txt>
+          </View>
+        </PressScale>
       </View>
     </View>
   );
@@ -990,10 +1063,56 @@ function SolidButton({
   );
 }
 
+const ProMomentIconColor = '#C8561A';
+
 const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: Palette.focusBg,
+  },
+  proMomentCard: {
+    alignSelf: 'stretch',
+    backgroundColor: Palette.surface,
+    borderWidth: 1,
+    borderColor: '#ECE6E1',
+    borderRadius: 20,
+    padding: 14,
+    gap: 6,
+  },
+  proMomentHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  proMomentIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#FFE4CC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  proMomentActions: {
+    flexDirection: 'row',
+    gap: Space.sm,
+    marginTop: Space.xs,
+  },
+  proMomentAction: {
+    flex: 1,
+  },
+  proMomentBtn: {
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  proMomentBtnPrimary: {
+    backgroundColor: Palette.focusBg,
+  },
+  proMomentBtnGhost: {
+    backgroundColor: Palette.surface,
+    borderWidth: 1.5,
+    borderColor: '#E3DDD8',
   },
   resultRoot: {
     backgroundColor: Palette.bg,

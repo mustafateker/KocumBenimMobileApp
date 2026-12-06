@@ -47,8 +47,14 @@ export function HamburgerMenuProvider({ children }: { children: React.ReactNode 
       {
         icon: 'calendar-number-outline',
         label: 'Çalışma Planım',
-        selected: pathname?.startsWith('/study-plan'),
-        onPress: () => router.push('/study-plan'),
+        selected: pathname?.startsWith('/student/study-plan') || pathname?.startsWith('/study-plan'),
+        onPress: () => router.push('/student/study-plan'),
+      },
+      {
+        icon: 'checkmark-done-outline',
+        label: 'Ödevlerim',
+        selected: pathname?.startsWith('/student/tasks'),
+        onPress: () => router.push('/student/tasks'),
       },
       ...(isExamYear
         ? [
