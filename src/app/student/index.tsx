@@ -215,7 +215,7 @@ export default function Home() {
   // Beraber Odak: aynı ayarlarla arkadaşa davet.
   const { open: openDuoInvite, sheet: duoInviteSheet } = useDuoInvite();
   const startDuo = useCallback(() => {
-    openDuoInvite({ plan: roomPlanFromFocusParams(focusParams), soloParams: focusParams, source: 'home' });
+    void openDuoInvite({ plan: roomPlanFromFocusParams(focusParams), soloParams: focusParams, source: 'home' });
   }, [focusParams, openDuoInvite]);
 
   // Gunluk odak suresi
