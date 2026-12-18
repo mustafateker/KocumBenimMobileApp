@@ -7,7 +7,7 @@ const PLAY_REVIEW_STORAGE_KEY = 'kocumbenim.playReviewState.v1';
 export const PLAY_STORE_PACKAGE = 'com.triworkster.kocumbenimmobileapp';
 export const PLAY_STORE_WEB_URL = `https://play.google.com/store/apps/details?id=${PLAY_STORE_PACKAGE}`;
 export const PLAY_STORE_MARKET_URL = `market://details?id=${PLAY_STORE_PACKAGE}`;
-export const APP_STORE_URL = 'https://apps.apple.com/app/kocum-benim/id6742512999';
+export const APP_STORE_URL = 'https://apps.apple.com/app/id6838309204';
 
 type PlayReviewState = {
   aiCoachUsed: boolean;
@@ -85,6 +85,26 @@ export async function triggerPlayReviewOnLeaveAiCoach(): Promise<void> {
   sessionTriggeredOnce = true;
   await savePlayReviewState({
     aiCoachUsed: true,
+    promptShownCount: (state.promptShownCount || 0) + 1,
+  });
+  notify(true);
+}
+
+/**
+ * İlk tamamlanan Pomodoro veya ilk AI çalışma planı gibi mutlu anlarda
+ * mağaza değerlendirme isteğini nazikçe tetikler (daha önce değerlendirdiyse veya
+ * son 7 günde kapattıysa tekrar rahatsız etmez).
+ */
+export async function triggerPlayReviewOnHappyMoment(): Promise<void> {
+  if (sessionTriggeredOnce) return;
+  const state = await getPlayReviewState();
+  if (state.completedAt) return;
+  if (state.lastDismissedAt) {
+    const daysSince = (Date.now() - Date.parse(state.lastDismissedAt)) / (1000 * 60 * 60 * 24);
+    if (Number.isFinite(daysSince) && daysSince < 7) return;
+  }
+  sessionTriggeredOnce = true;
+  await savePlayReviewState({
     promptShownCount: (state.promptShownCount || 0) + 1,
   });
   notify(true);

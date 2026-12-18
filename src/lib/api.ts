@@ -44,8 +44,45 @@ import type {
 
 export type AuthResponse = { user: Student; tokens: { accessToken: string; refreshToken: string | null } };
 
+export type StudentSignupResponse =
+  | AuthResponse
+  | {
+      requiresEmailVerification: true;
+      email: string;
+      user: Student;
+      emailVerification?: {
+        alreadyVerified: boolean;
+        sent: boolean;
+        email: string;
+        expiresInSeconds: number;
+        cooldownSeconds: number;
+      };
+    };
+
 export function studentSignup(email: string, password: string) {
-  return api.post<AuthResponse>('/auth/student/signup', { email, password }, { auth: false });
+  return api.post<StudentSignupResponse>(
+    '/auth/student/signup',
+    { email, password, locale: getActiveLocale() },
+    { auth: false }
+  );
+}
+
+export function verifyStudentEmailCode(email: string, code: string, remember = true) {
+  return api.post<AuthResponse & { verified: boolean }>(
+    '/auth/student/email-verification/verify',
+    { email, code, remember },
+    { auth: false }
+  );
+}
+
+export function resendStudentEmailCode(email: string) {
+  return api.post<{
+    alreadyVerified: boolean;
+    sent: boolean;
+    email: string;
+    expiresInSeconds: number;
+    cooldownSeconds: number;
+  }>('/auth/student/email-verification/resend', { email, locale: getActiveLocale() }, { auth: false });
 }
 
 export function login(email: string, password: string, remember: boolean) {
@@ -209,6 +246,8 @@ export function logFocusSession(input: {
   roomCompleted?: boolean;
   /** Oturum sonu tek dokunuşluk mini check-in. */
   feedback?: FocusFeedback;
+  /** Çok oturumlu modda ara oturum bittiğinde canlı "çalışıyor" kaydını silmemek için false geçilir. */
+  clearLiveFocus?: boolean;
 }) {
   return api.post<{
     minutes: number;
@@ -220,6 +259,32 @@ export function logFocusSession(input: {
     /** Beraber bonusu: arkadaşı da bitirdiyse şimdi verilen XP; değilse 0 (sonra verilir). */
     duoXp?: number;
   }>('/focus-sessions', input);
+}
+
+export function startLiveFocusSession(input: {
+  plannedSec: number;
+  phase?: 'work' | 'break';
+  sessionIndex?: number;
+  totalSessions?: number;
+  title?: string;
+  taskId?: number;
+  planItemId?: string;
+}) {
+  return api.post<{ active: boolean }>('/focus-sessions/live/start', input);
+}
+
+export function heartbeatLiveFocusSession(input: {
+  status: 'running' | 'paused' | 'break';
+  phase: 'work' | 'break';
+  sessionIndex?: number;
+  totalSessions?: number;
+  remainingSec?: number;
+}) {
+  return api.post<{ active: boolean }>('/focus-sessions/live/heartbeat', input);
+}
+
+export function stopLiveFocusSession(reason: 'completed' | 'ended' | 'background_cancelled' | 'cancelled' = 'ended') {
+  return api.post<{ active: boolean }>('/focus-sessions/live/stop', { reason });
 }
 
 // -----------------------------------------------------------------------------
@@ -499,5 +564,55 @@ export async function requestAiCoachTask(subject?: string, topic?: string): Prom
     ]);
     return res.createdTasks;
   }
+}
+
+export type RemoteMockExamPayload = {
+  clientId?: string;
+  title: string;
+  examType: 'lgs' | 'tyt' | 'ayt' | 'yks' | 'branch' | 'general';
+  yksField?: 'sayisal' | 'esitagirlik' | 'sozel' | 'dil';
+  sessionBreakdown?: {
+    sozelNet?: number;
+    sayisalNet?: number;
+    tytNet?: number;
+    aytNet?: number;
+    ydtNet?: number;
+  };
+  date: string;
+  subjects: {
+    subject: string;
+    correct: number;
+    wrong: number;
+    empty: number;
+    net: number;
+  }[];
+  totalCorrect: number;
+  totalWrong: number;
+  totalEmpty: number;
+  totalNet: number;
+  estimatedScore?: number;
+  targetNet?: number;
+  notes?: string;
+  createdAt?: string;
+};
+
+export type RemoteMockExam = RemoteMockExamPayload & {
+  id: number | string;
+};
+
+export async function fetchMockExamsRemote(): Promise<RemoteMockExam[]> {
+  return api.get<RemoteMockExam[]>('/mock-exams');
+}
+
+export async function createMockExamRemote(payload: RemoteMockExamPayload): Promise<RemoteMockExam> {
+  return api.post<RemoteMockExam>('/mock-exams', payload);
+}
+
+export async function syncMockExamsRemote(exams: RemoteMockExamPayload[]): Promise<RemoteMockExam[]> {
+  return api.post<RemoteMockExam[]>('/mock-exams/sync', { exams });
+}
+
+export async function deleteMockExamRemote(examRef: string): Promise<void> {
+  await api.delete(`/mock-exams/${encodeURIComponent(examRef)}`);
 }
 

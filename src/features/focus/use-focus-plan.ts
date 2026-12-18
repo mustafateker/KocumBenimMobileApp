@@ -143,13 +143,16 @@ export function useFocusPlan({ phases, onSessionComplete, onPhaseChange, onFinis
     return () => clearInterval(id);
   }, [status, sync]);
 
-  /* Arka plandan dönünce aradaki süreyi hemen işle. */
+  /* Arka plandan dönünce: yalnızca mola (break) fazında aradaki süreyi işle;
+     çalışma fazında arka plan kilidi yönetir. */
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next) => {
-      if (next === 'active') sync();
+      if (next === 'active' && phases[indexRef.current]?.kind === 'break') {
+        sync();
+      }
     });
     return () => sub.remove();
-  }, [sync]);
+  }, [phases, sync]);
 
   /* Ekrandan çıkınca bekleyen ve bildirim merkezinde biriken geçiş bildirimlerini temizle. */
   useEffect(() => () => void cancelFocusPlanAlerts({ dismissDelivered: true }), []);
@@ -234,6 +237,16 @@ export function useFocusPlan({ phases, onSessionComplete, onPhaseChange, onFinis
     handlersRef.current.onFinish('ended');
   }, [currentElapsed, phases, setPlanStatus, sync]);
 
+  /**
+   * Arka plana alınma nedeniyle katı iptal: mevcut çalışma oturumu kaydedilmez,
+   * zamanlayıcı anında durdurulur ve bekleyen bildirimler silinir.
+   */
+  const cancel = useCallback(() => {
+    segmentStartRef.current = null;
+    setPlanStatus('finished');
+    void cancelFocusPlanAlerts({ dismissDelivered: true });
+  }, [setPlanStatus]);
+
   const phase = phases[index];
 
   return {
@@ -248,5 +261,6 @@ export function useFocusPlan({ phases, onSessionComplete, onPhaseChange, onFinis
     resume,
     skipBreak,
     end,
+    cancel,
   };
 }

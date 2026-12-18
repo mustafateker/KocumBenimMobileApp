@@ -35,19 +35,20 @@ import {
   type FocusPhase,
   type FocusPlan,
 } from '@/features/focus/plan';
+import { useFocusBackgroundLock, useLiveFocusPresence } from '@/features/focus/use-focus-lock';
 import { useFocusPlan, type FocusPlanFinishReason, type PlanSessionInfo } from '@/features/focus/use-focus-plan';
 import { syncStudyPlanReminders } from '@/features/study-plan/plan-reminders';
 import { coachBrandName, fmt, useI18n } from '@/i18n';
 import { getPaywallVariant, trackEvent, trackPaywallExposure } from '@/lib/analytics';
-import { completeTask, logFocusSession } from '@/lib/api';
+import { completeTask, logFocusSession, stopLiveFocusSession } from '@/lib/api';
 import { ApiError } from '@/lib/api-client';
 import { clockFormat } from '@/lib/date';
 import { useErrorDialog } from '@/lib/error-dialog';
 import { getLevelInfo } from '@/lib/gamification';
+import { triggerPlayReviewOnHappyMoment } from '@/lib/play-review';
 import { useSession, useStudent } from '@/lib/session';
 import { updateStudyPlanItem, type StudyPlanItem } from '@/lib/study-plan';
 import { useSubscription } from '@/lib/subscription';
-import { showInterstitialIfEligible } from '@/lib/ads';
 import { useFocusTimer } from '@/lib/use-focus-timer';
 import { Accent, Border, DetailAccent, OnColor, Palette, Radius, Space, Type, pillRadius, softOf } from '@/theme/tokens';
 
@@ -93,10 +94,23 @@ export default function Focus() {
   const planTitle = title?.trim().slice(0, 80) || undefined;
   const room = roomId && /^\d{1,12}$/.test(roomId) ? Number(roomId) : undefined;
 
+  const [restartKey, setRestartKey] = useState(0);
+  const handleRestart = useCallback(() => setRestartKey((k) => k + 1), []);
+
   if (plan.sessions > 1 || planItem || room) {
-    return <PlanFocus plan={plan} taskId={taskId} planItemId={planItem} title={planTitle} roomId={room} />;
+    return (
+      <PlanFocus
+        key={`plan-${restartKey}`}
+        plan={plan}
+        taskId={taskId}
+        planItemId={planItem}
+        title={planTitle}
+        roomId={room}
+        onRestart={handleRestart}
+      />
+    );
   }
-  return <SingleFocus seconds={seconds} taskId={taskId} />;
+  return <SingleFocus key={`single-${restartKey}`} seconds={seconds} taskId={taskId} onRestart={handleRestart} />;
 }
 
 /**
@@ -111,51 +125,54 @@ function useFirstFocusProMoment(): boolean {
   return firstValue && !isPro && getPaywallVariant() === 'test';
 }
 
-/** Sonuc ekranindan cikis: uygunsa gecis reklami, sonra bir onceki ekran. */
-function useExitWithAd() {
+/** Sonuc ekranindan cikis: gereksiz gecis reklami olmadan dogrudan onceki ekrana doner. */
+function useExitFocus() {
   const router = useRouter();
-  const { isPro } = useSubscription();
 
-  return useCallback(async () => {
-    try {
-      await showInterstitialIfEligible('pomodoro_exit', isPro);
-    } catch {}
-    setTimeout(() => {
-      if (router.canGoBack()) {
-        router.back();
-      } else {
-        router.replace('/student');
-      }
-    }, 150);
-  }, [isPro, router]);
+  return useCallback(() => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/student');
+    }
+  }, [router]);
 }
 
-function SingleFocus({ seconds, taskId }: { seconds?: string; taskId?: string }) {
+function SingleFocus({
+  seconds,
+  taskId,
+  onRestart,
+}: {
+  seconds?: string;
+  taskId?: string;
+  onRestart: () => void;
+}) {
   useStudent();
-  const { dict: singleDict } = useI18n();
+  const { dict: singleDict, locale } = useI18n();
   const { refresh } = useSession();
-  const { isPro } = useSubscription();
   const { showError } = useErrorDialog();
   const firstFocusPro = useFirstFocusProMoment();
 
   const plannedSec = Math.max(60, Number(seconds) || 25 * 60);
+  const parsedTaskId = taskId ? Number(taskId) : undefined;
 
   const [result, setResult] = useState<{ minutes: number; xp: number; completedTaskId?: number | null } | null>(null);
   const [discarded, setDiscarded] = useState(false);
+  const [backgroundCancelled, setBackgroundCancelled] = useState(false);
   const [endDialogOpen, setEndDialogOpen] = useState(false);
   const startedRef = useRef(false);
 
   useKeepAwake();
 
-  const handleExitWithAd = useExitWithAd();
+  const handleExitFocus = useExitFocus();
 
   const handleComplete = useCallback(
     async (info: { plannedSec: number; actualSec: number; startedAt: string }) => {
       try {
-        const parsedTaskId = taskId ? Number(taskId) : undefined;
         const reward = await logFocusSession({
           ...info,
           taskId: parsedTaskId,
+          clearLiveFocus: true,
         });
         if (parsedTaskId) {
           await completeTask(parsedTaskId, 0, 0).catch(() => {});
@@ -170,6 +187,7 @@ function SingleFocus({ seconds, taskId }: { seconds?: string; taskId?: string })
         if (Platform.OS !== 'web') {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         }
+        void triggerPlayReviewOnHappyMoment();
         await refresh();
       } catch (err) {
         // Sunucu cok kisa oturumu reddettiyse (SESSION_TOO_SHORT) beklenen bir durum;
@@ -180,26 +198,53 @@ function SingleFocus({ seconds, taskId }: { seconds?: string; taskId?: string })
         setDiscarded(true);
       }
     },
-    [taskId, refresh, showError, singleDict.errors.saveFailedTitle]
+    [parsedTaskId, refresh, showError, singleDict.errors.saveFailedTitle]
   );
 
   const timer = useFocusTimer({ onComplete: handleComplete });
+  const isFinishedScreen = Boolean(result) || discarded || backgroundCancelled;
+  const paused = timer.status === 'paused';
+
+  const livePresence = useLiveFocusPresence({
+    active: !isFinishedScreen && (timer.status === 'running' || timer.status === 'paused'),
+    status: paused ? 'paused' : 'running',
+    phase: 'work',
+    plannedSec,
+    remainingSec: timer.remainingSec,
+    sessionIndex: 1,
+    totalSessions: 1,
+    taskId: parsedTaskId,
+  });
+
+  const handleBackgroundCancel = useCallback(() => {
+    timer.stop();
+    livePresence.stopNow('background_cancelled');
+    if (Platform.OS !== 'web') {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+    }
+    setBackgroundCancelled(true);
+  }, [timer, livePresence]);
+
+  useFocusBackgroundLock({
+    locked: !isFinishedScreen && timer.status === 'running',
+    onBackgroundCancel: handleBackgroundCancel,
+  });
 
   const { start } = timer;
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
-    showInterstitialIfEligible('pomodoro_start', isPro).catch(() => {});
     start(plannedSec);
-  }, [start, plannedSec, isPro]);
+  }, [start, plannedSec]);
 
   const endNow = useCallback(() => {
     timer.stop();
+    livePresence.stopNow('ended');
     if (Platform.OS !== 'web') {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
     }
     setDiscarded(true);
-  }, [timer]);
+  }, [timer, livePresence]);
 
   const confirmEnd = useCallback(() => setEndDialogOpen(true), []);
 
@@ -211,16 +256,18 @@ function SingleFocus({ seconds, taskId }: { seconds?: string; taskId?: string })
         xp={result.xp}
         taskCompleted={taskCompleted}
         proMoment={firstFocusPro && result.minutes >= 1}
-        onDone={handleExitWithAd}
+        onDone={handleExitFocus}
       />
     );
   }
 
-  if (discarded) {
-    return <DiscardedScreen onDone={handleExitWithAd} />;
+  if (backgroundCancelled) {
+    return <BackgroundCancelledScreen locale={locale} onRestart={onRestart} onDone={handleExitFocus} />;
   }
 
-  const paused = timer.status === 'paused';
+  if (discarded) {
+    return <DiscardedScreen onDone={handleExitFocus} />;
+  }
 
   return (
     <View style={styles.root}>
@@ -256,9 +303,12 @@ function SingleFocus({ seconds, taskId }: { seconds?: string; taskId?: string })
             <SmartBreakCoach />
           </View>
         ) : (
-          <Txt variant="small" color={Palette.bg} center>
-            {singleDict.focusUi.inFocusNotice}
-          </Txt>
+          <View style={styles.lockHintWrap}>
+            <Txt variant="small" color={Palette.bg} center>
+              {singleDict.focusUi.inFocusNotice}
+            </Txt>
+            <FocusLockBadge locale={locale} />
+          </View>
         )}
 
         <View style={styles.controls}>
@@ -334,6 +384,7 @@ function PlanFocus({
   planItemId,
   title,
   roomId,
+  onRestart,
 }: {
   plan: FocusPlan;
   taskId?: string;
@@ -341,14 +392,14 @@ function PlanFocus({
   title?: string;
   /** Beraber Odak odasi. */
   roomId?: number;
+  onRestart: () => void;
 }) {
   const student = useStudent();
-  const { dict } = useI18n();
+  const { dict, locale } = useI18n();
   const studentId = student.id;
   const { refresh } = useSession();
-  const { isPro } = useSubscription();
   const { showError } = useErrorDialog();
-  const handleExitWithAd = useExitWithAd();
+  const handleExitFocus = useExitFocus();
   const firstFocusPro = useFirstFocusProMoment();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -359,10 +410,14 @@ function PlanFocus({
   const [summary, setSummary] = useState<PlanSummary | null>(null);
   const [finishReason, setFinishReason] = useState<FocusPlanFinishReason | null>(null);
   const [discarded, setDiscarded] = useState(false);
+  const [backgroundCancelled, setBackgroundCancelled] = useState(false);
   const [endDialogOpen, setEndDialogOpen] = useState(false);
   const startedRef = useRef(false);
   /** Beraber Odak islemleri; plan bitince kayit zincirinden cagrilir. */
   const duoRef = useRef<FocusRoomController | null>(null);
+  /** Plan boyunca tamamlanan oturum sayisi (ag hatasinda bile son oturum tamamlanmasi kaybolmasin). */
+  const completedWorkSessionsRef = useRef(0);
+  const completedWorkSecRef = useRef(0);
   /** Plan boyunca sunucuya kaydedilen oturumlarin toplami. */
   const savedRef = useRef<PlanSummary>({
     minutes: 0,
@@ -412,6 +467,8 @@ function PlanFocus({
       const planCompleted = Boolean(planItemId) && lastSessionDone;
       // Beraber Odak: sunucu sureleri dogrularsa "tamamladi" sayar; bonus ikisi de bitince.
       const roomCompleted = Boolean(roomId) && lastSessionDone;
+      completedWorkSessionsRef.current += 1;
+      completedWorkSecRef.current += info.actualSec;
 
       enqueue(async () => {
         try {
@@ -420,6 +477,7 @@ function PlanFocus({
             actualSec: info.actualSec,
             startedAt: info.startedAt,
             taskId: linkedTaskId,
+            clearLiveFocus: lastSessionDone,
             ...(planItemId ? { planItemId, planCompleted } : {}),
             ...(roomId ? { roomId, roomCompleted } : {}),
           });
@@ -452,10 +510,16 @@ function PlanFocus({
             showError(err, { title: dict.errors.saveFailedTitle, code: 'FOCUS_SESSION_SAVE' });
           }
         }
-        // Planin ilerlemesi cihazda tutulur: sunucu kaydindan bagimsiz, calisilan sure.
+        // Planin ilerlemesi cihazda tutulur: sunucu kaydindan bagimsiz, calisilan sure ve son oturumda tamamlandi isareti.
         const minutes = Math.floor(info.actualSec / 60);
-        if (minutes > 0) {
-          await patchPlanItem((item) => ({ focusMinutes: (item.focusMinutes ?? 0) + minutes }), false);
+        if (minutes > 0 || lastSessionDone) {
+          await patchPlanItem(
+            (item) => ({
+              focusMinutes: (item.focusMinutes ?? 0) + Math.max(0, minutes),
+              ...(lastSessionDone ? { done: true, doneAt: new Date().toISOString() } : {}),
+            }),
+            lastSessionDone
+          );
         }
       });
     },
@@ -474,8 +538,9 @@ function PlanFocus({
 
   const handleFinish = useCallback(
     async (reason: FocusPlanFinishReason) => {
-      const planCompleted = Boolean(planItemId) && reason === 'done';
-      if (planCompleted) {
+      // Cok oturumlu planda son oturum dolduysa (planItemId olmasa bile) odak tamamen bitmis sayilir.
+      const allSessionsCompleted = reason === 'done';
+      if (Boolean(planItemId) && allSessionsCompleted) {
         // Plan sonuna kadar bitti: Calisma Planim'da tamamlandi olarak gorunur,
         // o gunun aksam hatirlatmasi da kalkar.
         enqueue(() => patchPlanItem(() => ({ done: true, doneAt: new Date().toISOString() }), true));
@@ -489,7 +554,17 @@ function PlanFocus({
         });
       }
       await chainRef.current;
-      const saved = { ...savedRef.current, planCompleted };
+      const effectiveSessions = Math.max(savedRef.current.sessions, allSessionsCompleted ? completedWorkSessionsRef.current : 0);
+      const effectiveMinutes = Math.max(
+        savedRef.current.minutes,
+        allSessionsCompleted ? Math.floor(completedWorkSecRef.current / 60) : 0
+      );
+      const saved: PlanSummary = {
+        ...savedRef.current,
+        sessions: effectiveSessions,
+        minutes: effectiveMinutes,
+        planCompleted: allSessionsCompleted,
+      };
       setFinishReason(reason);
       trackEvent('focus_plan_finished', {
         reason,
@@ -512,6 +587,10 @@ function PlanFocus({
       if (Platform.OS !== 'web') {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
+      if (allSessionsCompleted) {
+        void triggerPlayReviewOnHappyMoment();
+      }
+      stopLiveFocusSession(allSessionsCompleted ? 'completed' : 'ended').catch(() => {});
       await refresh();
     },
     [enqueue, patchPlanItem, plan.sessions, planItemId, refresh, roomId]
@@ -522,6 +601,41 @@ function PlanFocus({
     onSessionComplete: handleSessionComplete,
     onPhaseChange: handlePhaseChange,
     onFinish: handleFinish,
+  });
+
+  const isFinishedScreen = Boolean(summary) || discarded || backgroundCancelled;
+  const livePhase = timer.phase.kind === 'break' ? 'break' : 'work';
+  const liveStatus: 'running' | 'paused' | 'break' =
+    timer.status === 'paused' ? 'paused' : livePhase === 'break' ? 'break' : 'running';
+
+  const livePresence = useLiveFocusPresence({
+    active: !isFinishedScreen && (timer.status === 'running' || timer.status === 'paused'),
+    status: liveStatus,
+    phase: livePhase,
+    plannedSec: timer.phase.sec,
+    remainingSec: timer.remainingSec,
+    sessionIndex: timer.phase.session,
+    totalSessions: plan.sessions,
+    title,
+    taskId: parsedTaskId,
+    planItemId,
+  });
+
+  const handleBackgroundCancel = useCallback(() => {
+    timer.cancel();
+    livePresence.stopNow('background_cancelled');
+    if (roomId) {
+      void duoRef.current?.leave();
+    }
+    if (Platform.OS !== 'web') {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+    }
+    setBackgroundCancelled(true);
+  }, [timer, livePresence, roomId]);
+
+  useFocusBackgroundLock({
+    locked: !isFinishedScreen && timer.status === 'running' && timer.phase.kind === 'work',
+    onBackgroundCancel: handleBackgroundCancel,
   });
 
   // Arkadasin kartinda gorunen durum. Plan bitince son durum ayrica bildirilir.
@@ -556,7 +670,6 @@ function PlanFocus({
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
-    showInterstitialIfEligible('pomodoro_start', isPro).catch(() => {});
     trackEvent('focus_plan_started', {
       sessions: plan.sessions,
       work_sec: plan.workSec,
@@ -567,7 +680,7 @@ function PlanFocus({
     start();
     // Plan baslatildi: o gunun "aksatma" hatirlatmasi gerekmez.
     enqueue(() => patchPlanItem((item) => ({ startedAt: item.startedAt ?? new Date().toISOString() }), true));
-  }, [start, isPro, plan, planItemId, roomId, enqueue, patchPlanItem]);
+  }, [start, plan, planItemId, roomId, enqueue, patchPlanItem]);
 
   if (summary && roomId) {
     return (
@@ -583,7 +696,7 @@ function PlanFocus({
         cooldown={duo.cooldown}
         lastSent={duo.lastSent}
         toast={duo.toast}
-        onDone={handleExitWithAd}
+        onDone={handleExitFocus}
       />
     );
   }
@@ -599,13 +712,17 @@ function PlanFocus({
         planCompleted={summary.planCompleted}
         planTitle={title}
         proMoment={firstFocusPro && summary.minutes >= 1}
-        onDone={handleExitWithAd}
+        onDone={handleExitFocus}
       />
     );
   }
 
+  if (backgroundCancelled) {
+    return <BackgroundCancelledScreen locale={locale} onRestart={onRestart} onDone={handleExitFocus} />;
+  }
+
   if (discarded) {
-    return <DiscardedScreen onDone={handleExitWithAd} />;
+    return <DiscardedScreen onDone={handleExitFocus} />;
   }
 
   const { phase, status } = timer;
@@ -780,9 +897,12 @@ function PlanFocus({
           {titleEl}
           {pillEl}
           {ringEl}
-          <Txt variant="small" color={Palette.bg} center>
-            {statusLine}
-          </Txt>
+          <View style={styles.lockHintWrap}>
+            <Txt variant="small" color={Palette.bg} center>
+              {statusLine}
+            </Txt>
+            {!isBreak && !paused && !finished ? <FocusLockBadge locale={locale} /> : null}
+          </View>
           {controlsEl}
         </View>
       )}
@@ -801,6 +921,7 @@ function PlanFocus({
         onCancel={() => setEndDialogOpen(false)}
         onConfirm={() => {
           setEndDialogOpen(false);
+          livePresence.stopNow('ended');
           timer.end();
         }}
       />
@@ -1055,6 +1176,62 @@ function FirstFocusProCard() {
   );
 }
 
+function FocusLockBadge({ locale }: { locale: string }) {
+  const isTr = locale === 'tr';
+  return (
+    <View style={styles.lockBadge}>
+      <Ionicons name="lock-closed" size={12} color={Palette.orange} />
+      <Txt variant="tiny" color={FocusTextDim}>
+        {isTr ? 'Odak kilidi aktif · Uygulamadan çıkarsan oturum iptal edilir' : 'Focus lock active · Leaving the app cancels this session'}
+      </Txt>
+    </View>
+  );
+}
+
+function BackgroundCancelledScreen({
+  locale,
+  onRestart,
+  onDone,
+}: {
+  locale: string;
+  onRestart: () => void;
+  onDone: () => void;
+}) {
+  const isTr = locale === 'tr';
+  return (
+    <View style={[styles.root, styles.resultRoot]}>
+      <StatusBar hidden />
+      {Platform.OS === 'android' ? <NavigationBar hidden /> : null}
+
+      <View style={styles.center}>
+        <View style={[styles.starCircle, { backgroundColor: 'rgba(220, 38, 38, 0.14)' }]}>
+          <Ionicons name="shield-outline" size={42} color={Palette.pink} />
+        </View>
+        <Txt variant="title" center>
+          {isTr ? 'Odak Oturumu İptal Edildi' : 'Focus Session Cancelled'}
+        </Txt>
+        <Txt variant="body" color={Palette.textDim} center>
+          {isTr
+            ? 'Pomodoro sırasında uygulama arka plana alındığı için oturum iptal edildi ve süre/XP kaydedilmedi. Telefonu kenara bırakıp yeniden başlayabilirsin.'
+            : 'Your session was cancelled because the app moved to the background during Pomodoro. No time or XP was saved.'}
+        </Txt>
+
+        <SolidButton
+          label={isTr ? 'Tekrar Başla' : 'Restart Session'}
+          color={Accent}
+          onPress={onRestart}
+          style={styles.gapTop}
+        />
+        <PressScale onPress={onDone} style={styles.secondaryAction}>
+          <Txt variant="smallStrong" color={Palette.textDim}>
+            {isTr ? 'Ana Sayfaya Dön' : 'Back to Home'}
+          </Txt>
+        </PressScale>
+      </View>
+    </View>
+  );
+}
+
 function DiscardedScreen({ onDone }: { onDone: () => void }) {
   const { dict } = useI18n();
   return (
@@ -1108,6 +1285,23 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: Palette.focusBg,
+  },
+  lockHintWrap: {
+    alignItems: 'center',
+    gap: 8,
+  },
+  lockBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  secondaryAction: {
+    paddingVertical: Space.sm,
+    paddingHorizontal: Space.md,
   },
   proMomentCard: {
     alignSelf: 'stretch',

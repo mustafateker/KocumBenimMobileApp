@@ -17,6 +17,7 @@ type SocialAuthButtonsProps = {
   mode: 'login' | 'signup';
   loadingProvider?: 'google' | 'apple' | null;
   disabled?: boolean;
+  dividerPosition?: 'top' | 'bottom';
   onApplePress?: () => void;
   onGooglePress?: () => void;
 };
@@ -55,6 +56,7 @@ export function SocialAuthButtons({
   mode,
   loadingProvider,
   disabled = false,
+  dividerPosition = 'bottom',
   onApplePress,
   onGooglePress,
 }: SocialAuthButtonsProps) {
@@ -63,16 +65,19 @@ export function SocialAuthButtons({
   const appleLabel = mode === 'login' ? dict.auth.appleSignIn : dict.auth.appleSignUp;
   const googleLabel = mode === 'login' ? dict.auth.googleSignIn : dict.auth.googleSignUp;
 
+  const divider = (
+    <View style={styles.dividerRow}>
+      <View style={styles.dividerLine} />
+      <Txt variant="tiny" color={OnboardingPalette.textFaint} style={styles.dividerText}>
+        {dict.auth.orDivider}
+      </Txt>
+      <View style={styles.dividerLine} />
+    </View>
+  );
+
   return (
     <View style={styles.container}>
-      {/* "veya" Ayraci */}
-      <View style={styles.dividerRow}>
-        <View style={styles.dividerLine} />
-        <Txt variant="tiny" color={OnboardingPalette.textFaint} style={styles.dividerText}>
-          {dict.auth.orDivider}
-        </Txt>
-        <View style={styles.dividerLine} />
-      </View>
+      {dividerPosition === 'top' ? divider : null}
 
       <View style={styles.buttonList}>
         {/* iOS tarafinda en ustte Apple ile Giris / Kayit butonu */}
@@ -94,7 +99,7 @@ export function SocialAuthButtons({
           </PressScale>
         )}
 
-        {/* Google ile Giris / Kayit butonu (Android'de tek, iOS'ta Apple'in altinda) */}
+        {/* Google ile Giris / Kayit butonu (Android'de en ustte birincil, iOS'ta Apple'in altinda) */}
         <PressScale
           onPress={onGooglePress}
           disabled={disabled || loadingProvider != null}
@@ -111,6 +116,8 @@ export function SocialAuthButtons({
           )}
         </PressScale>
       </View>
+
+      {dividerPosition === 'bottom' ? divider : null}
     </View>
   );
 }

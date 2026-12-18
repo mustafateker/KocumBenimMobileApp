@@ -5,6 +5,7 @@ import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { NeonButton, PressScale } from '@/components/button';
+import { EmailVerificationModal } from '@/components/email-verification-modal';
 import { Mascot } from '@/components/mascot';
 import { ScreenBackground } from '@/components/screen';
 import { SocialAuthButtons } from '@/components/social-auth-buttons';
@@ -39,6 +40,7 @@ function SignUpForm() {
   const [invalidField, setInvalidField] = useState<'email' | 'password' | 'confirm' | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [socialLoading, setSocialLoading] = useState<'google' | 'apple' | null>(null);
+  const [verifyState, setVerifyState] = useState<{ email: string; cooldownSec: number } | null>(null);
 
   const handleGoogleSignUp = useCallback(async () => {
     if (submitting || socialLoading) return;
@@ -111,12 +113,19 @@ function SignUpForm() {
     setSubmitting(true);
     setInvalidField(null);
     try {
-      await signUp(email, password);
-      router.replace('/onboarding');
+      const result = await signUp(email, password);
+      if (result.requiresEmailVerification) {
+        setVerifyState({ email: result.email, cooldownSec: result.cooldownSeconds ?? 60 });
+      } else {
+        router.replace('/onboarding');
+      }
     } catch (err) {
       if (err instanceof ApiError && err.code === 'CONFLICT') {
         setInvalidField('email');
         showMessage(e.signupFailedTitle, e.duplicateEmailMsg);
+      } else if (err instanceof ApiError && err.code === 'DISPOSABLE_EMAIL') {
+        setInvalidField('email');
+        showMessage(e.invalidEmailTitle, getActiveLocale() === 'tr' ? err.message : e.invalidEmailMsg);
       } else {
         showError(err, { title: 'Kayıt olunamadı', code: 'SIGNUP' });
       }
@@ -154,6 +163,15 @@ function SignUpForm() {
         </View>
 
         <View style={styles.form}>
+          <SocialAuthButtons
+            mode="signup"
+            dividerPosition="bottom"
+            loadingProvider={socialLoading}
+            disabled={submitting || socialLoading != null}
+            onApplePress={handleAppleSignUp}
+            onGooglePress={handleGoogleSignUp}
+          />
+
           <Field label={dict.auth.emailLabel}>
             <TextField
               value={email}
@@ -210,14 +228,6 @@ function SignUpForm() {
             style={styles.submit}
           />
 
-          <SocialAuthButtons
-            mode="signup"
-            loadingProvider={socialLoading}
-            disabled={submitting || socialLoading != null}
-            onApplePress={handleAppleSignUp}
-            onGooglePress={handleGoogleSignUp}
-          />
-
           <View style={styles.legalNotice}>
             <Txt variant="tiny" color={OnboardingPalette.textFaint} center>
               {dict.auth.legalNotice}
@@ -234,6 +244,18 @@ function SignUpForm() {
           </Txt>
         </PressScale>
       </KeyboardAwareScrollView>
+
+      <EmailVerificationModal
+        visible={Boolean(verifyState)}
+        email={verifyState?.email ?? ''}
+        initialCooldownSec={verifyState?.cooldownSec ?? 60}
+        onClose={() => setVerifyState(null)}
+        onVerified={() => {
+          setVerifyState(null);
+          router.replace('/onboarding');
+        }}
+        onSwitchToGoogle={handleGoogleSignUp}
+      />
     </ScreenBackground>
   );
 }

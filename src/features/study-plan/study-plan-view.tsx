@@ -15,9 +15,7 @@ import { PLAN_KIND_ICON, PlanItemSheet } from '@/features/study-plan/plan-item-s
 import { buildPlanFormOptions } from '@/features/study-plan/plan-options';
 import { syncStudyPlanReminders } from '@/features/study-plan/plan-reminders';
 import { fmt, useI18n } from '@/i18n';
-import { preloadInterstitialAd, showInterstitialIfEligible } from '@/lib/ads';
 import { isNoExamStudent } from '@/lib/student-mode';
-import { useSubscription } from '@/lib/subscription';
 import {
   addDaysToKey,
   createPlanItem,
@@ -56,7 +54,6 @@ function textOn(color: string): string {
 export function StudyPlanView({ student, asTab = false }: { student: Student; asTab?: boolean }) {
   const router = useRouter();
   const { dict } = useI18n();
-  const { isPro } = useSubscription();
   const todayKey = toDateKey(new Date());
   const isYks = isYksStudent(student.grade);
   const noExam = isNoExamStudent(student.grade);
@@ -75,7 +72,6 @@ export function StudyPlanView({ student, asTab = false }: { student: Student; as
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      preloadInterstitialAd(isPro);
       // Odak ekranından dönünce plan değişmiş olabilir (başladı, süre, bitti):
       // yeniden okunana kadar eski listeyle kayıt yapılmaz.
       loadedRef.current = false;
@@ -91,7 +87,7 @@ export function StudyPlanView({ student, asTab = false }: { student: Student; as
       return () => {
         active = false;
       };
-    }, [student.id, isYks, isPro])
+    }, [student.id, isYks])
   );
 
   const update = useCallback(
@@ -198,14 +194,8 @@ export function StudyPlanView({ student, asTab = false }: { student: Student; as
       }
       closeSheet();
       if (draft.date !== selectedKey) goToDate(draft.date);
-      // Manuel plan kaydi bittikten sonra ucretsiz kullanicida gecis/video reklam goster
-      if (!isPro) {
-        setTimeout(() => {
-          void showInterstitialIfEligible('plan_save', false, { bypassCooldown: true });
-        }, 400);
-      }
     },
-    [sheet.editing, update, closeSheet, selectedKey, goToDate, isPro]
+    [sheet.editing, update, closeSheet, selectedKey, goToDate]
   );
 
   const handleDelete = useCallback(

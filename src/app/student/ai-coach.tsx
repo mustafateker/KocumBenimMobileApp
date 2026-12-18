@@ -29,7 +29,8 @@ import {
   type PlannerDraftState,
 } from '@/lib/ai-study-planner';
 import { getAiCoachContext, sendAiCoachMessage } from '@/lib/api';
-import { markAiCoachUsed, triggerPlayReviewOnLeaveAiCoach } from '@/lib/play-review';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { markAiCoachUsed, triggerPlayReviewOnHappyMoment, triggerPlayReviewOnLeaveAiCoach } from '@/lib/play-review';
 import { useStudent } from '@/lib/session';
 import { gradeDisplayLabel, isNoExamStudent } from '@/lib/student-mode';
 import {
@@ -186,32 +187,40 @@ export default function AiCoachScreen() {
         timestamp: nowTime,
       };
 
-      // Etkileşimli Çalışma Planım sihirbazı: tamamen Koçum Pro özelliği.
-      // Ücretsiz kullanıcı planlama isterse doğrudan Pro bilgisi verilip Paywall açılır.
+      // Etkileşimli Çalışma Planım sihirbazı: her ücretsiz öğrenciye ilk değer ("Aha!")
+      // anı için 1 kez ücretsiz 2 günlük kişisel başlangıç planı hakkı verilir;
+      // sonraki planlarda veya 7 günlük tam planda Koçum Pro Paywall açılır.
       const enteringPlanner = plannerState !== null || isStudyPlanRequest(trimmed);
       let effectivePro = isPro || overridePro;
+      let usingFreeStarterPlan = false;
+      const freePlanKey = `kocumbenim.freeAiPlanUsed.v1.${student.id}`;
       if (enteringPlanner && !effectivePro) {
         effectivePro = await verifyIsPro();
       }
       if (enteringPlanner && !effectivePro) {
-        Keyboard.dismiss();
-        setPlannerState(null);
-        setMessages((prev) => [
-          ...prev,
-          userMsg,
-          {
-            id: `raccoon-${Date.now() + 1}`,
-            role: 'raccoon',
-            text: dict.misc.autoPlanProReply,
-            timestamp: nowTime,
-          },
-        ]);
-        if (!textToSend) setInput('');
-        setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
-        const upgraded = await presentPaywall('ai_auto_plan');
-        if (!upgraded) return;
-        setRemainingAi(Infinity);
-        effectivePro = true;
+        const alreadyUsed = (await AsyncStorage.getItem(freePlanKey).catch(() => null)) === '1';
+        if (!alreadyUsed) {
+          usingFreeStarterPlan = true;
+        } else {
+          Keyboard.dismiss();
+          setPlannerState(null);
+          setMessages((prev) => [
+            ...prev,
+            userMsg,
+            {
+              id: `raccoon-${Date.now() + 1}`,
+              role: 'raccoon',
+              text: dict.misc.autoPlanProReply,
+              timestamp: nowTime,
+            },
+          ]);
+          if (!textToSend) setInput('');
+          setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
+          const upgraded = await presentPaywall('ai_auto_plan');
+          if (!upgraded) return;
+          setRemainingAi(Infinity);
+          effectivePro = true;
+        }
       }
 
       let readyPlanParams: {
@@ -340,7 +349,13 @@ export default function AiCoachScreen() {
       if (readyPlanParams) {
         setPlannerState(null);
         try {
-          const planRes = await executeAiStudyPlan(student, readyPlanParams);
+          const finalParams = usingFreeStarterPlan
+            ? { ...readyPlanParams, days: Math.min(readyPlanParams.days, 2) }
+            : readyPlanParams;
+          const planRes = await executeAiStudyPlan(student, finalParams);
+          if (usingFreeStarterPlan) {
+            await AsyncStorage.setItem(freePlanKey, '1').catch(() => {});
+          }
           const raccoonMsg: AiChatMessage = {
             id: `raccoon-${Date.now()}`,
             role: 'raccoon',
@@ -350,6 +365,7 @@ export default function AiCoachScreen() {
             geminiUsed: planRes.geminiUsed,
           };
           setMessages((prev) => [...prev, raccoonMsg]);
+          void triggerPlayReviewOnHappyMoment();
           loadContext();
         } catch {
           setMessages((prev) => [

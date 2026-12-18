@@ -1,7 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { localTodayStr } from './ai-coach-engine';
-import { requestMockExamAnalysis } from './api';
+import {
+  createMockExamRemote,
+  deleteMockExamRemote,
+  requestMockExamAnalysis,
+  syncMockExamsRemote,
+  type RemoteMockExam,
+  type RemoteMockExamPayload,
+} from './api';
 import { parseGradeNumber } from './maarif-curriculum';
 import { isNoExamStudent } from './student-mode';
 import type { Student } from './types';
@@ -343,10 +350,50 @@ export function estimateYksCompositeScore(tytScore: number, aytScore: number): n
 }
 
 // -----------------------------------------------------------------------------
-// VERİ DEPOLAMA (ASYNC STORAGE)
+// VERİ DEPOLAMA (ASYNC STORAGE + BACKEND SENKRONİZASYON)
 // -----------------------------------------------------------------------------
 
-export async function loadMockExams(): Promise<MockExam[]> {
+function toRemotePayload(exam: MockExam): RemoteMockExamPayload {
+  return {
+    clientId: exam.id,
+    title: exam.title,
+    examType: exam.examType,
+    yksField: exam.yksField,
+    sessionBreakdown: exam.sessionBreakdown,
+    date: exam.date,
+    subjects: exam.subjects,
+    totalCorrect: exam.totalCorrect,
+    totalWrong: exam.totalWrong,
+    totalEmpty: exam.totalEmpty,
+    totalNet: exam.totalNet,
+    estimatedScore: exam.estimatedScore,
+    targetNet: exam.targetNet,
+    notes: exam.notes,
+    createdAt: exam.createdAt,
+  };
+}
+
+function fromRemoteExam(remote: RemoteMockExam): MockExam {
+  return {
+    id: remote.clientId || String(remote.id),
+    title: remote.title,
+    examType: remote.examType,
+    yksField: remote.yksField,
+    sessionBreakdown: remote.sessionBreakdown,
+    date: remote.date,
+    subjects: remote.subjects || [],
+    totalCorrect: remote.totalCorrect ?? 0,
+    totalWrong: remote.totalWrong ?? 0,
+    totalEmpty: remote.totalEmpty ?? 0,
+    totalNet: remote.totalNet ?? 0,
+    estimatedScore: remote.estimatedScore,
+    targetNet: remote.targetNet,
+    notes: remote.notes,
+    createdAt: remote.createdAt || new Date().toISOString(),
+  };
+}
+
+async function loadLocalMockExams(): Promise<MockExam[]> {
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
@@ -358,10 +405,35 @@ export async function loadMockExams(): Promise<MockExam[]> {
   }
 }
 
+export async function loadMockExams(): Promise<MockExam[]> {
+  const local = await loadLocalMockExams();
+  try {
+    const remoteList = await syncMockExamsRemote(local.map(toRemotePayload));
+    if (Array.isArray(remoteList)) {
+      const mergedMap = new Map<string, MockExam>();
+      for (const item of remoteList) {
+        const mapped = fromRemoteExam(item);
+        mergedMap.set(mapped.id, mapped);
+      }
+      for (const item of local) {
+        if (!mergedMap.has(item.id)) {
+          mergedMap.set(item.id, item);
+        }
+      }
+      const merged = Array.from(mergedMap.values()).sort((a, b) => b.date.localeCompare(a.date));
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+      return merged;
+    }
+  } catch {
+    // Çevrimdışı veya misafir oturumunda lokal kayıtlarla devam et
+  }
+  return local;
+}
+
 export async function saveMockExam(
   examData: Omit<MockExam, 'id' | 'createdAt'>
 ): Promise<MockExam> {
-  const existing = await loadMockExams();
+  const existing = await loadLocalMockExams();
   const newExam: MockExam = {
     ...examData,
     id: `exam-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
@@ -370,13 +442,22 @@ export async function saveMockExam(
 
   const updated = [newExam, ...existing];
   await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+
+  createMockExamRemote(toRemotePayload(newExam)).catch(() => {
+    // Çevrimdışıysa bir sonraki açılışta loadMockExams otomatik senkronize eder
+  });
+
   return newExam;
 }
 
 export async function deleteMockExam(id: string): Promise<void> {
-  const existing = await loadMockExams();
+  const existing = await loadLocalMockExams();
   const filtered = existing.filter((e) => e.id !== id);
   await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
+
+  deleteMockExamRemote(id).catch(() => {
+    // Çevrimdışıysa sessizce devam et
+  });
 }
 
 // -----------------------------------------------------------------------------

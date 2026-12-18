@@ -13,18 +13,18 @@ import { MenuButton, NotificationBell } from '@/components/header-actions';
 import { QuestionSentSheet } from '@/components/question-sent-sheet';
 import { ScreenBackground } from '@/components/screen';
 import { Card, EmptyState, IconBubble, Pill, Txt } from '@/components/ui';
-import { preloadRewardedAd, showInterstitialIfEligible } from '@/lib/ads';
+import { preloadRewardedAd } from '@/lib/ads';
 import { generateQuestionHint, getCachedQuestionHint } from '@/lib/ai-question-hint';
-import { answeredInText, etaSentence, pendingEtaText, trDayKey, usableEtaMinutes } from '@/lib/activation';
+import { answeredInText, trDayKey } from '@/lib/activation';
 import { trackEvent } from '@/lib/analytics';
-import { getQuestionEta, getQuestions, resolveQuestion } from '@/lib/api';
+import { getQuestions, resolveQuestion } from '@/lib/api';
 import { apiMediaUrl } from '@/lib/api-client';
 import { relativeTime } from '@/lib/date';
 import { useErrorDialog } from '@/lib/error-dialog';
 import { persistCapturedPhoto } from '@/lib/photo-store';
 import { useStudent } from '@/lib/session';
 import { useSubscription } from '@/lib/subscription';
-import type { Question, QuestionEta, QuestionStatus } from '@/lib/types';
+import type { Question, QuestionStatus } from '@/lib/types';
 import { syncMonthlyQuestionsFromList } from '@/lib/usage-limits';
 import { Accent, Border, DetailAccent, OnColor, Palette, Radius, Space, pillRadius } from '@/theme/tokens';
 
@@ -56,7 +56,6 @@ export default function Questions() {
     subject?: string;
   }>();
   const [mode, setMode] = useState<'camera' | 'list'>(initialMode === 'list' ? 'list' : 'camera');
-  const [eta, setEta] = useState<QuestionEta | null>(null);
   const [sentSheet, setSentSheet] = useState<{ subject: string | null; sentAt: string } | null>(null);
   const handledSentRef = useRef<string | null>(null);
   /** Koçu olmayan ogrencinin sorusu ortak havuzda; "Koçlarımızda" yazar. */
@@ -64,11 +63,7 @@ export default function Questions() {
 
   useEffect(() => {
     preloadRewardedAd(isPro);
-    // Soru yeni gonderildiyse durum sayfasinin ustune gecis reklami acilmasin.
-    if (mode === 'list' && !sent) {
-      showInterstitialIfEligible('questions_open', isPro).catch(() => {});
-    }
-  }, [mode, isPro, sent]);
+  }, [isPro]);
 
   // Sekme params'i tasir; tab'a sonra donuldugunde ayni soru icin sayfa tekrar acilmasin.
   useEffect(() => {
@@ -78,20 +73,9 @@ export default function Questions() {
     setSentSheet({ subject: sentSubject?.trim() || null, sentAt: clockNow() });
   }, [sent, sentSubject]);
 
-  useFocusEffect(
-    useCallback(() => {
-      // Eski sunucuda uc yoksa sure gosterilmez; hata ogrenciye yansimaz.
-      getQuestionEta()
-        .then(setEta)
-        .catch(() => {});
-    }, [])
-  );
-
-  const etaMinutes = usableEtaMinutes(eta);
-
   useEffect(() => {
     if (!sentSheet) return;
-    trackEvent('question_sent_sheet_shown', { has_eta: etaMinutes !== null, pool });
+    trackEvent('question_sent_sheet_shown', { pool });
     // Yalnizca sayfa acildiginda bir kez.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sentSheet]);
@@ -110,14 +94,12 @@ export default function Questions() {
   return (
     <ScreenBackground tint={Accent}>
       <Header mode={mode} onChange={setMode} />
-      {mode === 'camera' ? <CameraPane /> : <QuestionList eta={eta} etaMinutes={etaMinutes} pool={pool} />}
+      {mode === 'camera' ? <CameraPane /> : <QuestionList pool={pool} />}
       <QuestionSentSheet
         visible={sentSheet !== null}
         subject={sentSheet?.subject ?? null}
         sentAt={sentSheet?.sentAt ?? ''}
         pool={pool}
-        eta={eta}
-        etaMinutes={etaMinutes}
         stepDone={student.lastStreakDate === trDayKey()}
         onFocus={focusWhileWaiting}
         onClose={closeSentSheet}
@@ -307,12 +289,8 @@ const DEMO_QUESTIONS: Question[] = [
 ];
 
 function QuestionList({
-  eta,
-  etaMinutes,
   pool,
 }: {
-  eta: QuestionEta | null;
-  etaMinutes: number | null;
   pool: boolean;
 }) {
   useStudent();
@@ -405,26 +383,10 @@ function QuestionList({
         contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 110 }]}
         showsVerticalScrollIndicator={false}
       >
-        {eta && etaMinutes ? (
-          <View style={styles.etaStrip}>
-            <View style={styles.etaIcon}>
-              <Ionicons name="time-outline" size={20} color={EtaIconColor} />
-            </View>
-            <View style={styles.flex}>
-              <Txt variant="smallStrong" color={Palette.text}>
-                {etaSentence(eta, etaMinutes)}
-              </Txt>
-              <Txt variant="tiny" color={Palette.textDim}>
-                {eta.scope === 'pool' ? 'Son 30 gündeki cevaplara göre' : 'Son 30 gündeki cevaplarına göre'}
-              </Txt>
-            </View>
-          </View>
-        ) : null}
         {filteredQuestions.map((q: Question) => (
           <QuestionCard
             key={q.id}
             question={q}
-            etaMinutes={etaMinutes}
             pool={pool}
             onResolved={handleResolved}
             onViewImage={(uri) => setPreviewImage(uri)}
@@ -507,14 +469,12 @@ function QuestionList({
 
 function QuestionCard({
   question,
-  etaMinutes,
   pool,
   onResolved,
   onViewImage,
   onViewSolution,
 }: {
   question: Question;
-  etaMinutes: number | null;
   pool: boolean;
   onResolved: (q: Question) => void;
   onViewImage: (uri: string) => void;
@@ -524,17 +484,14 @@ function QuestionCard({
   const { isPro } = useSubscription();
   const baseMeta = (question.status && STATUS_META[question.status]) || DEFAULT_STATUS_META;
   const meta = question.status === 'pending' && pool ? { ...baseMeta, label: 'Koçlarımızda' } : baseMeta;
-  // Durumun altinda ne zaman cevap beklenebilecegi ya da ne kadar surede cevaplandigi.
   const statusNote =
     question.status === 'answered'
       ? answeredInText(question.createdAt, question.answeredAt)
       : question.status === 'in_lesson'
         ? 'Bir sonraki dersinde'
-        : etaMinutes
-          ? pendingEtaText(question.createdAt, etaMinutes)
-          : pool
-            ? 'İlk müsait koç cevaplayacak'
-            : null;
+        : pool
+          ? 'Beklerken aşağıdan AI İpucu alabilirsin'
+          : 'Koçunun gelen kutusunda';
   const [busy, setBusy] = useState(false);
   const [replyImgLoading, setReplyImgLoading] = useState(true);
   const [replyImgFailed, setReplyImgFailed] = useState(false);
@@ -863,8 +820,6 @@ function QuestionCard({
     </Card>
   );
 }
-
-const EtaIconColor = '#C8561A';
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },

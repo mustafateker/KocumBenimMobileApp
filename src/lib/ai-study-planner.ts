@@ -289,24 +289,24 @@ function buildTopicAndWeaknessOptions(
       { label: dict.coach.deepSessionsChip, value: `${dict.coach.deepSessionsChip} (45 min)` },
     ];
   }
-  const opts: AiChatQuickOption[] = [firstAuto];
+  // Öğrenci önce kendi istediği dersi tek dokunuşla seçebilsin (ör. Matematik, Türkçe, Fizik...)
+  const opts: AiChatQuickOption[] = [];
+  for (const subj of availableLabels.slice(0, 4)) {
+    opts.push({
+      label: subj,
+      value: `Bugün ${subj} çalışmak istiyorum, ${subj} ağırlıklı plan yapalım`,
+    });
+  }
   if (weakTopicHint) {
     opts.push({
-      label: `${weakTopicHint.subject}: ${weakTopicHint.topic}`,
+      label: `Eksik: ${weakTopicHint.subject} · ${weakTopicHint.topic}`,
       value: `${weakTopicHint.subject} dersinde ${weakTopicHint.topic} konusunda eksiğim var, ona ağırlık verelim`,
     });
   }
-  if (availableLabels.length >= 2) {
-    const pair = `${availableLabels[0]} ve ${availableLabels[1]}`;
-    opts.push({ label: `${pair} ağırlıklı`, value: `${pair} derslerinde eksiklerim var, konu ve soru çalışmak istiyorum` });
-  }
-  opts.push({
-    label: 'Karma soru çözümü',
-    value: 'Konu tekrarı yerine karma soru çözümü yapmak istiyorum',
-  });
   if (hasExams) {
     opts.push({ label: 'Deneme + eksik konu', value: 'Bir deneme ve eksik konularımdan çalışma ekle' });
   }
+  opts.push(firstAuto);
   return opts;
 }
 

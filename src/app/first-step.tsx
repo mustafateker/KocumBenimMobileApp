@@ -14,7 +14,7 @@ import { useSession } from '@/lib/session';
 import { isNoExamStudent } from '@/lib/student-mode';
 import { OnboardingPalette, Palette, Space } from '@/theme/tokens';
 
-const DURATION_OPTIONS = [15, 25] as const;
+const DURATION_OPTIONS = [10, 15, 25] as const;
 
 /**
  * Kurulum biter bitmez açılan "ilk 2 dakika" ekranı: sınıfa göre tek dokunuşla

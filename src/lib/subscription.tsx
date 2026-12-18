@@ -327,21 +327,39 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
       } catch {}
 
       // Yurt disi veya Odak Modu kullanicilarinda `focus_global` offering'i varsa onu ac;
-      // Dashboard'da henuz tanimli degilse varsayilan (current) offering'e dus.
+      // paket icermiyorsa veya yuklenemediyse guvenli sekilde `current` / ilk dolu offering'e dus.
       let targetOffering: any = undefined;
-      const useFocusGlobal = !isLikelyInTurkey() || isNoExamStudent(userGrade);
-      if (useFocusGlobal) {
+      let offerings: any = null;
+      try {
+        offerings = await Purchases.getOfferings();
+      } catch {
+        // Android Play Billing ilk hazirlik gecikmesinde bir kez yeniden dene.
+        await new Promise((r) => setTimeout(r, 350));
         try {
-          const offerings = await Purchases.getOfferings();
-          targetOffering = offerings?.all?.[FOCUS_GLOBAL_OFFERING_ID] ?? undefined;
+          offerings = await Purchases.getOfferings();
         } catch {}
       }
 
+      const hasPackages = (off: any) =>
+        Boolean(off && Array.isArray(off.availablePackages) && off.availablePackages.length > 0);
+      const useFocusGlobal = !isLikelyInTurkey() || isNoExamStudent(userGrade);
+      if (useFocusGlobal && hasPackages(offerings?.all?.[FOCUS_GLOBAL_OFFERING_ID])) {
+        targetOffering = offerings.all[FOCUS_GLOBAL_OFFERING_ID];
+      } else if (hasPackages(offerings?.current)) {
+        targetOffering = offerings.current;
+      } else if (offerings?.all && typeof offerings.all === 'object') {
+        targetOffering = Object.values(offerings.all).find(hasPackages);
+      }
+
+      const offeringId = targetOffering?.identifier ?? 'current';
       trackEvent('paywall_opened', {
         ...eventProps,
-        offering: targetOffering?.identifier ?? 'current',
+        offering: offeringId,
         locale: getActiveLocale(),
+        platform: Platform.OS,
+        has_packages: hasPackages(targetOffering),
       });
+
       const result = await RevenueCatUI.presentPaywall({
         displayCloseButton: true,
         ...(targetOffering ? { offering: targetOffering } : {}),
@@ -357,20 +375,34 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
         setAnalyticsSubscriptionStatus(currentUserId, hasPro);
         trackEvent(result === PAYWALL_RESULT.PURCHASED ? 'paywall_purchased' : 'paywall_restored', {
           ...eventProps,
+          offering: offeringId,
+          platform: Platform.OS,
           is_pro: hasPro,
         });
         return hasPro;
       }
 
       if (result === PAYWALL_RESULT.ERROR) {
-        trackEvent('paywall_error', eventProps);
+        trackEvent('paywall_error', {
+          ...eventProps,
+          offering: offeringId,
+          platform: Platform.OS,
+          has_packages: hasPackages(targetOffering),
+          reason: 'PAYWALL_RESULT_ERROR',
+        });
         const e = getDict(getActiveLocale()).errors;
         Alert.alert(e.subLoadFailedTitle, e.subLoadFailedMsg);
       } else {
-        trackEvent('paywall_dismissed', eventProps);
+        trackEvent('paywall_dismissed', { ...eventProps, offering: offeringId, platform: Platform.OS });
       }
       return false;
-    } catch {
+    } catch (err: any) {
+      trackEvent('paywall_error', {
+        ...eventProps,
+        platform: Platform.OS,
+        reason: 'EXCEPTION',
+        error_message: String(err?.message ?? err ?? 'unknown').slice(0, 180),
+      });
       const e = getDict(getActiveLocale()).errors;
       Alert.alert(e.subLoadFailedTitle, e.subLoadFailedMsg);
       return false;

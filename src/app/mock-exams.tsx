@@ -34,7 +34,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { GhostButton, NeonButton, PressScale } from '@/components/button';
 import { Card, Pill, Txt } from '@/components/ui';
-import { preloadInterstitialAd, showInterstitialIfEligible } from '@/lib/ads';
 import {
   calculateNet,
   deleteMockExam,
@@ -130,9 +129,8 @@ export default function MockExamsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      preloadInterstitialAd(isPro);
       fetchExams();
-    }, [fetchExams, isPro])
+    }, [fetchExams])
   );
 
   // Öğrencinin kayıtlı olduğu sınav sistemine ait denemeler
@@ -655,11 +653,6 @@ export default function MockExamsScreen() {
         onSaved={() => {
           setModalOpen(false);
           fetchExams();
-          if (!isPro) {
-            setTimeout(() => {
-              void showInterstitialIfEligible('mock_exam_save', false, { bypassCooldown: true });
-            }, 400);
-          }
         }}
         track={track}
       />

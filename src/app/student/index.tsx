@@ -6,6 +6,7 @@ import { useSharedValue } from 'react-native-reanimated';
 
 import { DailyStepCard, FirstStepCard } from '@/components/activation-cards';
 import { AdBanner } from '@/components/ad-banner';
+import { AiTaskPickerModal } from '@/components/ai-task-picker-modal';
 import { GhostButton, IconButton, NeonButton, PressScale } from '@/components/button';
 import { SideExamCountdown } from '@/components/side-exam-countdown';
 import { FocusRing } from '@/components/focus-ring';
@@ -358,6 +359,32 @@ export default function Home() {
         )
     : allRecommendations;
 
+  const [taskPickerRec, setTaskPickerRec] = useState<AiDailyRecommendation | null>(null);
+
+  const handleConfirmAiTask = useCallback(
+    async (subject: string, topic?: string) => {
+      const recId = taskPickerRec?.id ?? 'home-manual';
+      setAssigningRecId(recId);
+      try {
+        const created = await requestAiCoachTask(subject, topic);
+        if (taskPickerRec) {
+          setAssignedRecIds((prev) => ({ ...prev, [taskPickerRec.id]: true }));
+        }
+        if (created && created.length > 0) {
+          setTasks((prev) => [...created, ...prev]);
+        } else {
+          setTasks(await getTasks('day'));
+        }
+        setTaskPickerRec(null);
+      } catch (err) {
+        showError(err, { title: 'Ödev atanamadı', code: 'HOME_AI_TASK_ASSIGN' });
+      } finally {
+        setAssigningRecId(null);
+      }
+    },
+    [taskPickerRec, showError]
+  );
+
   const handleRecommendationAction = useCallback(
     async (rec: AiDailyRecommendation) => {
       if (rec.actionType === 'assign_task') {
@@ -365,20 +392,8 @@ export default function Home() {
           router.push('/student/tasks');
           return;
         }
-        setAssigningRecId(rec.id);
-        try {
-          const created = await requestAiCoachTask(rec.subject, rec.topic);
-          setAssignedRecIds((prev) => ({ ...prev, [rec.id]: true }));
-          if (created && created.length > 0) {
-            setTasks((prev) => [...created, ...prev]);
-          } else {
-            setTasks(await getTasks('day'));
-          }
-        } catch (err) {
-          showError(err, { title: 'Ödev atanamadı', code: 'HOME_AI_TASK_ASSIGN' });
-        } finally {
-          setAssigningRecId(null);
-        }
+        // Önce öğrenciye hangi ders ve konuyu çalışmak istediğini sor.
+        setTaskPickerRec(rec);
         return;
       }
 
@@ -400,7 +415,7 @@ export default function Home() {
 
       router.push('/student/ai-coach');
     },
-    [assignedRecIds, assigningRecId, router, showError]
+    [assignedRecIds, assigningRecId, router]
   );
 
   return (
@@ -686,12 +701,31 @@ export default function Home() {
         </View>
 
         {tasks.length === 0 ? (
-          <Card>
+          <Card style={{ gap: Space.sm }}>
             <Txt variant="small" color={Palette.textDim}>
               {noExam
                 ? dict.home.noTasksToday
-                : 'Bugün için atanmış ödev yok. Yukarıdaki Koçum önerisinden günlük ödev oluşturabilirsin.'}
+                : 'Bugün için atanmış ödev yok. Çalışmak istediğin dersi ve konuyu seçerek hemen AI ödevi oluşturabilirsin.'}
             </Txt>
+            {!noExam ? (
+              <NeonButton
+                label="Ders & Konu Seçip Ödev Oluştur"
+                icon="sparkles"
+                color={Accent}
+                size="md"
+                onPress={() =>
+                  setTaskPickerRec({
+                    id: 'home-empty-tasks',
+                    category: 'routine',
+                    badge: 'AI Ödev',
+                    title: 'Konu Seç',
+                    description: '',
+                    actionType: 'assign_task',
+                    actionLabel: 'Ödev Oluştur',
+                  })
+                }
+              />
+            ) : null}
           </Card>
         ) : (
           <View style={styles.taskGrid}>
@@ -747,6 +781,15 @@ export default function Home() {
       </Modal>
 
       <AdBanner style={{ marginTop: Space.lg, marginBottom: Space.xl }} />
+      <AiTaskPickerModal
+        visible={taskPickerRec !== null}
+        student={student}
+        initialSubject={taskPickerRec?.subject}
+        initialTopic={taskPickerRec?.topic}
+        submitting={Boolean(assigningRecId)}
+        onClose={() => setTaskPickerRec(null)}
+        onConfirm={handleConfirmAiTask}
+      />
     </Screen>
   );
 }

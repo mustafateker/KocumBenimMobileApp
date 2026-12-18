@@ -2,8 +2,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { coachDisplayName, etaPhrase } from '@/lib/activation';
-import type { QuestionEta } from '@/lib/types';
 import { OnboardingPalette, Palette, Space } from '@/theme/tokens';
 
 import { PressScale } from './button';
@@ -19,9 +17,6 @@ type Props = {
   sentAt: string;
   /** Koçu yoksa soru ortak havuza düşer. */
   pool: boolean;
-  eta: QuestionEta | null;
-  /** Gösterilebilir tahmini süre (dk); yoksa süre yazılmaz. */
-  etaMinutes: number | null;
   /** Soru günün adımını tamamladı (seri). */
   stepDone: boolean;
   onFocus: () => void;
@@ -29,35 +24,16 @@ type Props = {
 };
 
 /**
- * Soru gönderilince açılan durum sayfası: sorunun nerede olduğu, ne zaman cevap
- * beklenebileceği ve kazanılanlar. Bekleme süresini bir odak oturumuna çevirmeyi önerir.
+ * Soru gönderilince açılan durum sayfası: sorunun nerede olduğu ve kazanılanlar.
+ * Bekleme süresini bir odak oturumuna veya AI ipucuna çevirmeyi önerir.
  */
-export function QuestionSentSheet({ visible, subject, sentAt, pool, eta, etaMinutes, stepDone, onFocus, onClose }: Props) {
+export function QuestionSentSheet({ visible, subject, sentAt, pool, stepDone, onFocus, onClose }: Props) {
   const insets = useSafeAreaInsets();
   const whoLabel = pool ? 'Koçlarımızda' : 'Koçunda';
 
-  let waitLine: React.ReactNode;
-  if (pool) {
-    waitLine = etaMinutes ? (
-      <>
-        İlk müsait koç cevaplayacak · genelde <Txt size={13} weight="bold">{etaPhrase(etaMinutes)}</Txt>
-      </>
-    ) : (
-      'İlk müsait koç cevaplayacak'
-    );
-  } else {
-    waitLine = etaMinutes ? (
-      <>
-        {`${coachDisplayName(eta?.coachName)} genelde `}
-        <Txt size={13} weight="bold">
-          {etaPhrase(etaMinutes)}
-        </Txt>
-        {' cevaplıyor'}
-      </>
-    ) : (
-      'Sorun koçunun gelen kutusunda'
-    );
-  }
+  const waitLine = pool
+    ? 'İlk müsait koç cevaplayacak · Beklerken AI İpucu alabilirsin'
+    : 'Sorun koçunun gelen kutusunda';
 
   return (
     <Modal visible={visible} transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>

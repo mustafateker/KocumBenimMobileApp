@@ -17,6 +17,7 @@ import {
   loginWithGoogle as apiLoginWithGoogle,
   logout as apiLogout,
   studentSignup,
+  verifyStudentEmailCode,
 } from './api';
 import { identifyAnalyticsUser, resetAnalyticsUser, trackEvent } from './analytics';
 import { CacheKeys, CacheTTL, clearAllAppCache, getCachedData, setCachedData } from './cache';
@@ -41,8 +42,13 @@ type SessionValue = {
   signInWithGoogle: (idToken: string) => Promise<void>;
   /** Apple kimlik bilgileri ile giris yapar veya ogrenci hesabi acar. */
   signInWithApple: (input: AppleLoginInput) => Promise<void>;
-  /** Basarisizsa ApiError firlatir (CONFLICT: e-posta zaten kayitli). */
-  signUp: (email: string, password: string) => Promise<void>;
+  /** Basarisizsa ApiError firlatir (CONFLICT: e-posta zaten kayitli). Dogrulama gerekiyorsa requiresEmailVerification: true doner. */
+  signUp: (
+    email: string,
+    password: string
+  ) => Promise<{ requiresEmailVerification: boolean; email: string; cooldownSeconds?: number }>;
+  /** 6 haneli e-posta dogrulama kodunu onaylayip oturumu acar. */
+  completeEmailVerification: (email: string, code: string, remember?: boolean) => Promise<void>;
   signOut: () => Promise<void>;
   /** XP/coin degistikten sonra ust bardaki degerleri tazelemek icin. */
   refresh: () => Promise<void>;
@@ -131,11 +137,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    // Sadece oturum acan/degisen kullanicida bir kez calissin diye id'ye bagli —
-    // refresh() sonrasi ayni kullanici icin yeni obje referansi geldiginde tekrar tetiklenmemeli.
-    if (user) registerForPushNotifications();
+    // Push iznini ilk kurulum ortasinda degil, kurulum bittikten veya deger goruldukten sonra iste.
+    if (user && user.onboardingCompletedAt) registerForPushNotifications();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
+  }, [user?.id, Boolean(user?.onboardingCompletedAt)]);
 
   useEffect(() => {
     if (user) {
@@ -205,7 +210,16 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signUp = useCallback(async (email: string, password: string) => {
-    const { user: newUser, tokens } = await studentSignup(email.trim().toLowerCase(), password);
+    const cleanEmail = email.trim().toLowerCase();
+    const res = await studentSignup(cleanEmail, password);
+    if ('requiresEmailVerification' in res && res.requiresEmailVerification) {
+      return {
+        requiresEmailVerification: true,
+        email: res.email || cleanEmail,
+        cooldownSeconds: res.emailVerification?.cooldownSeconds ?? 60,
+      };
+    }
+    const { user: newUser, tokens } = res as { user: Student; tokens: { accessToken: string; refreshToken: string | null } };
     await persistTokens(tokens, true);
     await AsyncStorage.setItem(AUTH_PROVIDER_KEY, 'email').catch(() => {});
     await setCachedData(CacheKeys.USER_PROFILE, newUser, CacheTTL.HOUR_24);
@@ -213,6 +227,20 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setUser(newUser);
     identifyAnalyticsUser(newUser, { authProvider: 'email' });
     trackEvent('auth_signed_up', { provider: 'email' });
+    return { requiresEmailVerification: false, email: newUser.email };
+  }, []);
+
+  const completeEmailVerification = useCallback(async (email: string, code: string, remember = true) => {
+    const cleanEmail = email.trim().toLowerCase();
+    const { user: verifiedUser, tokens } = await verifyStudentEmailCode(cleanEmail, code.trim(), remember);
+    await persistTokens(tokens, remember);
+    await AsyncStorage.setItem(AUTH_PROVIDER_KEY, 'email').catch(() => {});
+    await setCachedData(CacheKeys.USER_PROFILE, verifiedUser, CacheTTL.HOUR_24);
+    setAuthProvider('email');
+    setUser(verifiedUser);
+    identifyAnalyticsUser(verifiedUser, { authProvider: 'email' });
+    trackEvent('email_verification_completed', { provider: 'email' });
+    trackEvent('auth_signed_in', { provider: 'email', verified: true });
   }, []);
 
   const signOut = useCallback(async () => {
@@ -255,8 +283,32 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, authProvider, loading, signIn, signInWithGoogle, signInWithApple, signUp, signOut, refresh, setUser: handleSetUser }),
-    [user, authProvider, loading, signIn, signInWithGoogle, signInWithApple, signUp, signOut, refresh, handleSetUser]
+    () => ({
+      user,
+      authProvider,
+      loading,
+      signIn,
+      signInWithGoogle,
+      signInWithApple,
+      signUp,
+      completeEmailVerification,
+      signOut,
+      refresh,
+      setUser: handleSetUser,
+    }),
+    [
+      user,
+      authProvider,
+      loading,
+      signIn,
+      signInWithGoogle,
+      signInWithApple,
+      signUp,
+      completeEmailVerification,
+      signOut,
+      refresh,
+      handleSetUser,
+    ]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

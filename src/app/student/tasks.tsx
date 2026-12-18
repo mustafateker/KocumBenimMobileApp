@@ -3,14 +3,16 @@ import { useCallback, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AdBanner } from '@/components/ad-banner';
+import { AiTaskPickerModal } from '@/components/ai-task-picker-modal';
 import { IconButton, NeonButton, PressScale } from '@/components/button';
 import { MenuButton, NotificationBell } from '@/components/header-actions';
 import { Screen, ScreenHeader } from '@/components/screen';
 import { Card, EmptyState, IconBubble, ProgressBar, Segmented, Txt } from '@/components/ui';
-import { completeTask, getTasks } from '@/lib/api';
+import { completeTask, getTasks, requestAiCoachTask } from '@/lib/api';
 import { formatShortDate } from '@/lib/date';
 import { useErrorDialog } from '@/lib/error-dialog';
 import { useSession, useStudent } from '@/lib/session';
+import { isNoExamStudent } from '@/lib/student-mode';
 import type { Task } from '@/lib/types';
 import { categoryColor, categoryIcon, categoryLabel, taskGoal, taskGoalLabel, taskTopicLabel } from '@/lib/task-categories';
 import { Accent, Border, DetailAccent, Palette, Space, pillRadius } from '@/theme/tokens';
@@ -30,13 +32,16 @@ const API_RANGE: Record<RangeKey, 'day' | 'week' | 'month'> = {
 };
 
 export default function Tasks() {
-  useStudent();
+  const student = useStudent();
+  const noExam = isNoExamStudent(student.grade);
   const { refresh } = useSession();
   const { showError } = useErrorDialog();
 
   const [range, setRange] = useState<RangeKey>('daily');
   const [tasks, setTasks] = useState<Task[]>([]);
   const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [assigning, setAssigning] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -57,6 +62,22 @@ export default function Tasks() {
     setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
   }, []);
 
+  const handleCreateAiTask = useCallback(
+    async (subject: string, topic?: string) => {
+      setAssigning(true);
+      try {
+        await requestAiCoachTask(subject, topic);
+        setPickerOpen(false);
+        await load();
+      } catch (err) {
+        showError(err, { title: 'Ödev oluşturulamadı', code: 'TASKS_AI_ASSIGN' });
+      } finally {
+        setAssigning(false);
+      }
+    },
+    [load, showError]
+  );
+
   const doneCount = tasks.filter((t) => t.completedAt).length;
 
   return (
@@ -70,11 +91,26 @@ export default function Tasks() {
 
       <Segmented options={RANGE_OPTIONS} value={range} onChange={setRange} color={Palette.green} />
 
+      {!noExam ? (
+        <NeonButton
+          label="Konu Seçip AI Ödevi Oluştur"
+          icon="sparkles"
+          color={Accent}
+          size="md"
+          full
+          onPress={() => setPickerOpen(true)}
+        />
+      ) : null}
+
       {tasks.length === 0 ? (
         <EmptyState
           icon="checkmark-done-outline"
           title="Bu aralıkta ödev yok"
-          subtitle="Koçum veya öğretmenin yeni ödev atadığında burada göreceksin."
+          subtitle={
+            noExam
+              ? 'Koçum veya öğretmenin yeni ödev atadığında burada göreceksin.'
+              : 'Yukarıdaki butondan çalışmak istediğin dersi ve konuyu seçip hemen ödev oluşturabilirsin.'
+          }
           color={Palette.green}
         />
       ) : (
@@ -92,6 +128,14 @@ export default function Tasks() {
       )}
 
       <AdBanner style={{ marginTop: Space.md, marginBottom: Space.xl }} />
+
+      <AiTaskPickerModal
+        visible={pickerOpen}
+        student={student}
+        submitting={assigning}
+        onClose={() => setPickerOpen(false)}
+        onConfirm={handleCreateAiTask}
+      />
     </Screen>
   );
 }

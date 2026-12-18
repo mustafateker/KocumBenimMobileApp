@@ -6,6 +6,7 @@ import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { NeonButton, PressScale } from '@/components/button';
+import { EmailVerificationModal } from '@/components/email-verification-modal';
 import { Mascot } from '@/components/mascot';
 import { ScreenBackground } from '@/components/screen';
 import { SocialAuthButtons } from '@/components/social-auth-buttons';
@@ -37,6 +38,7 @@ export default function Login() {
   const [hasError, setHasError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [socialLoading, setSocialLoading] = useState<'google' | 'apple' | null>(null);
+  const [verifyEmail, setVerifyEmail] = useState<string | null>(null);
 
   const handleGoogleSignIn = useCallback(async () => {
     if (submitting || socialLoading) return;
@@ -103,7 +105,10 @@ export default function Login() {
     } catch (err) {
       setHasError(true);
       const e = getDict(getActiveLocale()).errors;
-      if (err instanceof ApiError && err.code === 'FORBIDDEN_ROLE') {
+      if (err instanceof ApiError && err.code === 'EMAIL_NOT_VERIFIED') {
+        setHasError(false);
+        setVerifyEmail(email.trim().toLowerCase());
+      } else if (err instanceof ApiError && err.code === 'FORBIDDEN_ROLE') {
         showMessage(e.loginFailedTitle, getActiveLocale() === 'tr' ? err.message : e.genericMessage);
       } else if (err instanceof ApiError && (err.code === 'INVALID_CREDENTIALS' || err.status === 401)) {
         showMessage(e.loginFailedTitle, e.wrongCredentialsMsg);
@@ -144,6 +149,15 @@ export default function Login() {
         </View>
 
         <View style={styles.form}>
+          <SocialAuthButtons
+            mode="login"
+            dividerPosition="bottom"
+            loadingProvider={socialLoading}
+            disabled={submitting || socialLoading != null}
+            onApplePress={handleAppleSignIn}
+            onGooglePress={handleGoogleSignIn}
+          />
+
           <Field label={dict.auth.emailLabel}>
             <TextField
               value={email}
@@ -195,14 +209,6 @@ export default function Login() {
             onPress={submit}
             style={styles.submit}
           />
-
-          <SocialAuthButtons
-            mode="login"
-            loadingProvider={socialLoading}
-            disabled={submitting || socialLoading != null}
-            onApplePress={handleAppleSignIn}
-            onGooglePress={handleGoogleSignIn}
-          />
         </View>
 
         {STUDENT_SELF_SIGNUP_ENABLED ? (
@@ -236,6 +242,18 @@ export default function Login() {
           </Txt>
         </View>
       </KeyboardAwareScrollView>
+
+      <EmailVerificationModal
+        visible={Boolean(verifyEmail)}
+        email={verifyEmail ?? ''}
+        remember={remember}
+        onClose={() => setVerifyEmail(null)}
+        onVerified={() => {
+          setVerifyEmail(null);
+          router.replace('/');
+        }}
+        onSwitchToGoogle={handleGoogleSignIn}
+      />
     </ScreenBackground>
   );
 }
